@@ -1226,12 +1226,13 @@ def calculate_mtd_gap_monitoring(
     cutoff_date: str,
 ) -> dict:
     """
-    Agregasi Month-to-Date (MTD) dari tanggal 1 s.d. tanggal cut-off terpilih:
-    - MTD_Quota_Teoritis: Total akumulasi (Total DO Plant * % Quota Ekspedisi Plant)
+    Agregasi Month-to-Date (MTD) dari tanggal 1 s.d. tanggal cut-off terpilih di bulan berjalan:
+    - MTD_Quota: Target Kuota MTD = ROUND(Total MTD Actual * Target % Ekspedisi).
+      Menghasilkan GAP (UNIT) yang presisi dengan satuan kecil (toleransi auto-balancing harian +/- 1 unit).
     - Quota_Pct: Persentase target kuota bulanan (%)
-    - MTD_Quota_Per_Day: Total akumulasi final_allocated_qty harian
+    - MTD_Quota_Per_Day: Total akumulasi alokasi harian aktual di bulan berjalan
     - Actual_Pct: MTD_Quota_Per_Day / Total MTD_Quota_Per_Day (%)
-    - GAP_UNIT: ROUND(MTD_Quota_Per_Day - MTD_Quota_Teoritis) (Zero-sum balance)
+    - GAP_UNIT: MTD_Quota_Per_Day - MTD_Quota (Zero-sum balance tepat 0)
     - GAP_PCT: Actual_Pct - Quota_Pct (format 4 desimal)
     """
     clean_cutoff = str(cutoff_date)[:10]
@@ -1249,88 +1250,64 @@ def calculate_mtd_gap_monitoring(
             if x in mtd_actual:
                 mtd_actual[x] += int(rec.get("GRAND_TOTAL", rec.get("final_allocated_qty", 0)))
 
-    # 2. Akumulasi Kuota Teoritis Eksak per Ekspedisi Bulan Berjalan (MTD_Quota_Teoritis)
-    # Catatan: Akumulasi DO dilakukan pada tanggal-tanggal bulan berjalan yang alokasinya sudah dirilis
-    # agar total teoritis dan total aktual setara (zero-sum balance tercapai)
-    released_dates = {
-        str(rec.get("TANGGAL", rec.get("tanggal", "")))[:10]
-        for rec in (daily_allocations_history or [])
-        if str(rec.get("STATUS", rec.get("status", "RELEASED"))).upper() in ["RELEASED", "NORMAL", "SAVED"]
-        and (start_of_month <= str(rec.get("TANGGAL", rec.get("tanggal", "")))[:10] <= clean_cutoff)
-    }
-
-    mtd_teoritis = {x: 0.0 for x in expeditions}
-    for do_rec in (daily_do_history or []):
-        tgl = str(do_rec.get("TANGGAL_STR", do_rec.get("tanggal", "")))[:10]
-        if tgl and (start_of_month <= tgl <= clean_cutoff):
-            if released_dates and (tgl not in released_dates):
-                continue
-            p = str(do_rec.get("PLANT", do_rec.get("plant", "")))
-            qty_do = int(do_rec.get("QTY_FINAL", do_rec.get("QTY", do_rec.get("qty", 0))))
-            for x in expeditions:
-                pct = 0.0
-                if x in quota_pct_matrix:
-                    pct = float(quota_pct_matrix[x].get(p, 0.0))
-                elif p in quota_pct_matrix:
-                    pct = float(quota_pct_matrix[p].get(x, 0.0))
-                mtd_teoritis[x] += (qty_do * pct)
-
     tot_actual = sum(mtd_actual.values())
-    tot_teoritis = sum(mtd_teoritis.values())
+
+    # 2. Akumulasi Kuota Target MTD per Ekspedisi Bulan Berjalan (MTD_Quota)
+    # Target Kuota dihitung proporsional dari Target Quota Bulanan (%) dikalikan Total Realisasi Alokasi Bulan Berjalan
+    target_pct_normalized = {}
+    tot_tar_pct = 0.0
+    for x in expeditions:
+        q_raw = float(monthly_target_quota_pct.get(x, 0.0))
+        val_dec = q_raw / 100.0 if q_raw > 1.0 else q_raw
+        target_pct_normalized[x] = val_dec
+        tot_tar_pct += val_dec
+
+    if tot_tar_pct > 0:
+        target_pct_normalized = {x: target_pct_normalized[x] / tot_tar_pct for x in expeditions}
+
+    mtd_teoritis_raw = {x: tot_actual * target_pct_normalized.get(x, 0.0) for x in expeditions}
+    mtd_teoritis_rounded = {x: int(round(mtd_teoritis_raw[x])) for x in expeditions}
+
+    # Distribusikan selisih pembulatan integer agar total teoritis tepat sama dengan tot_actual (Zero-Sum Balance)
+    diff_teo = tot_actual - sum(mtd_teoritis_rounded.values())
+    if diff_teo != 0 and tot_actual > 0:
+        sorted_rem = sorted(
+            expeditions,
+            key=lambda x: mtd_teoritis_raw[x] - mtd_teoritis_rounded[x],
+            reverse=(diff_teo > 0)
+        )
+        for i in range(abs(diff_teo)):
+            idx = i % len(sorted_rem)
+            if diff_teo > 0:
+                mtd_teoritis_rounded[sorted_rem[idx]] += 1
+            else:
+                mtd_teoritis_rounded[sorted_rem[idx]] -= 1
 
     table_rows = []
-    raw_gaps = {}
-
     for x in expeditions:
         act_u = mtd_actual[x]
-        teo_u = mtd_teoritis[x]
-        q_pct = float(monthly_target_quota_pct.get(x, 0.0))
-
-        act_pct = (act_u / tot_actual * 100.0) if tot_actual > 0 else 0.0
-        target_pct_100 = q_pct * 100.0 if q_pct <= 1.0 else q_pct
-
-        gap_u_raw = act_u - teo_u
-        raw_gaps[x] = gap_u_raw
-        gap_pct = act_pct - target_pct_100
+        teo_u = mtd_teoritis_rounded[x]
+        gap_u = act_u - teo_u
+        q_pct = round(target_pct_normalized.get(x, 0.0) * 100.0, 2)
+        act_pct = round((act_u / tot_actual * 100.0), 2) if tot_actual > 0 else 0.0
+        gap_pct = round(act_pct - q_pct, 4)
 
         table_rows.append({
             "Ekspedisi": x,
-            "MTD_Quota": int(round(teo_u)),
-            "MTD_Quota_Teoritis": int(round(teo_u)),
-            "Quota_Pct": round(target_pct_100, 2),
+            "MTD_Quota": teo_u,
+            "MTD_Quota_Teoritis": teo_u,
+            "Quota_Pct": q_pct,
             "MTD_Quota_Per_Day": act_u,
-            "Actual_Pct": round(act_pct, 2),
-            "GAP_UNIT_RAW": gap_u_raw,
-            "GAP_UNIT": int(round(gap_u_raw)),
-            "GAP_PCT": round(gap_pct, 4),
+            "Actual_Pct": act_pct,
+            "GAP_UNIT_RAW": gap_u,
+            "GAP_UNIT": gap_u,
+            "GAP_PCT": gap_pct,
         })
-
-    # Verifikasi Zero-Sum: Sesuaikan pembulatan selisih agar tepat 0 jika ada desimal
-    sum_gap_round = sum(r["GAP_UNIT"] for r in table_rows)
-    if sum_gap_round != 0 and tot_actual > 0:
-        diff = sum_gap_round
-        sorted_indices = sorted(
-            range(len(table_rows)),
-            key=lambda i: abs(table_rows[i]["GAP_UNIT_RAW"] - table_rows[i]["GAP_UNIT"]),
-            reverse=True,
-        )
-        for idx in sorted_indices:
-            r = table_rows[idx]
-            if diff > 0 and r["GAP_UNIT"] > r["GAP_UNIT_RAW"]:
-                r["GAP_UNIT"] -= 1
-                diff -= 1
-                if diff == 0:
-                    break
-            elif diff < 0 and r["GAP_UNIT"] < r["GAP_UNIT_RAW"]:
-                r["GAP_UNIT"] += 1
-                diff += 1
-                if diff == 0:
-                    break
 
     totals = {
         "Ekspedisi": "TOTAL",
-        "MTD_Quota": int(round(tot_teoritis)),
-        "MTD_Quota_Teoritis": int(round(tot_teoritis)),
+        "MTD_Quota": tot_actual,
+        "MTD_Quota_Teoritis": tot_actual,
         "Quota_Pct": 100.00,
         "MTD_Quota_Per_Day": tot_actual,
         "Actual_Pct": 100.00 if tot_actual > 0 else 0.00,

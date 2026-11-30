@@ -323,6 +323,20 @@ def api_daily_quota():
         if str(r.get("TANGGAL", r.get("tanggal", "")))[:7] == clean_tgl[:7]
         or (int(r.get("TAHUN", 0)) == target_year and int(r.get("BULAN", 0)) == target_month)
     ]
+
+    # Jika tanggal aktif belum ada di saved_all, sertakan alokasi seimbang hari ini agar MTD selalu terupdate langsung
+    has_cur_date = any(str(r.get("TANGGAL", r.get("tanggal", "")))[:10] == clean_tgl for r in m_alloc_hist)
+    if not has_cur_date and dq.get("balanced_rows"):
+        for br in dq["balanced_rows"]:
+            m_alloc_hist.append({
+                "TANGGAL": clean_tgl,
+                "XPDC": br["XPDC"],
+                "GRAND_TOTAL": int(br["GRAND_TOTAL"]),
+                "STATUS": "RELEASED",
+                "BULAN": target_month,
+                "TAHUN": target_year,
+            })
+
     m_do_hist = [
         r for r in db.get_do_data()
         if str(r.get("TANGGAL_STR", r.get("tanggal", "")))[:7] == clean_tgl[:7]
