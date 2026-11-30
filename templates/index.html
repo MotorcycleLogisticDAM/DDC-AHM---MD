@@ -5793,6 +5793,9 @@
 
 
 
+                    <button type="button" class="btn btn-sm btn-success text-white fw-bold d-flex align-items-center py-1 px-2 me-1 shadow-xs" onclick="openPushWaHeadlessModal()" title="Kirim Otomatis ke WA Group (Headless API)">
+                      <i class="ti ti-brand-whatsapp me-1 fs-4"></i> Push WA Group
+                    </button>
                     <button type="button" class="btn btn-sm btn-outline-light text-white d-flex align-items-center py-1 px-2" id="btn-share-wa-main" onclick="shareQuotaToWhatsApp('copy')" title="Salin Gambar ke Clipboard untuk Paste di WhatsApp (Ctrl+V)">
 
 
@@ -5830,6 +5833,25 @@
 
 
                     <ul class="dropdown-menu dropdown-menu-end shadow">
+                      <li>
+                        <a class="dropdown-item py-2" href="javascript:void(0)" onclick="openPushWaHeadlessModal()">
+                          <i class="ti ti-brand-whatsapp me-2 text-success fs-4"></i>
+                          <div>
+                            <div class="fw-bold">Push Otomatis ke WA Group</div>
+                            <small class="text-muted">Kirim pesan resmi & gambar via Headless API</small>
+                          </div>
+                        </a>
+                      </li>
+                      <li>
+                        <a class="dropdown-item py-2" href="javascript:void(0)" onclick="openWaConfigModal()">
+                          <i class="ti ti-settings me-2 text-secondary fs-4"></i>
+                          <div>
+                            <div class="fw-bold">Pengaturan WA Gateway API</div>
+                            <small class="text-muted">Atur Token API & Target Group ID</small>
+                          </div>
+                        </a>
+                      </li>
+                      <li><hr class="dropdown-divider my-1"></li>
 
 
 
@@ -14001,6 +14023,381 @@ async function shareQuotaToWhatsApp(action = 'copy') {
 
 
 
+
+
+
+// =========================================================================
+// FITUR PUSH OTOMATIS WHATSAPP GROUP (HEADLESS API & MODAL PREVIEW)
+// =========================================================================
+
+let currentWaSnapshotBase64 = null;
+
+function getIndonesianFullDate(dateStr) {
+  if (!dateStr) return "";
+  try {
+    const parts = dateStr.split("-");
+    if (parts.length === 3) {
+      const year = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const d = new Date(year, month, day);
+      const dayNames = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+      const monthNames = [
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+      ];
+      const dayName = dayNames[d.getDay()];
+      const monthName = monthNames[month];
+      return `${dayName}, ${day.toString().padStart(2, "0")} ${monthName} ${year}`;
+    }
+  } catch (e) {
+    console.warn("Date parse error:", e);
+  }
+  return dateStr;
+}
+
+function buildOfficialWaQuotaMessage(tanggalStr) {
+  const fullDateIndo = getIndonesianFullDate(tanggalStr);
+  const hour = new Date().getHours();
+  let greeting = "Selamat Sore";
+  if (hour >= 4 && hour < 11) greeting = "Selamat Pagi";
+  else if (hour >= 11 && hour < 15) greeting = "Selamat Siang";
+  else if (hour >= 15 && hour < 18) greeting = "Selamat Sore";
+  else greeting = "Selamat Malam";
+
+  return `${greeting}, Berikut kami informasikan Kuota (${fullDateIndo})
+
+Bapak/Ibu Transporter DAM mohon dibantu support kesiapan armada, dan alokasi kebutuhan truk dari distribusi berikut dimasing - masing plant.
+
+Mohon dikoordinasikan dengan tim driver untuk tetap menggunakan APD selama berada dilingkungan AHM - DAM. 
+
+Mohon diinformasikan agar distribusi unit berjalan lancar dan mencapai target  :
+1. Unfilled < 44 unit/MD/Plant/Hari (exc problem produksi)
+2. Lead time 100%
+3. NRFS 0
+4. Check in TMS 100%
+5. Unfilled akhir bulan/MD/Plant 0 unit
+6. Akurasi Nopol Scheduling 40%
+7. Ritase 70%
+
+Terima kasih dan Salam Satu Hati 🙏`;
+}
+
+async function openPushWaHeadlessModal() {
+  const modalEl = document.getElementById("modal-push-wa-group");
+  if (!modalEl) return;
+
+  const rawDate = document.getElementById("dq-date-input") ? document.getElementById("dq-date-input").value : "";
+  const msgTextarea = document.getElementById("wa-message-textarea");
+  if (msgTextarea) {
+    msgTextarea.value = buildOfficialWaQuotaMessage(rawDate);
+  }
+
+  // Load WA settings
+  try {
+    const res = await fetch("/api/wa_settings");
+    const d = await res.json();
+    if (d.status === "ok") {
+      const pBadge = document.getElementById("wa-modal-provider-badge");
+      const tDisp = document.getElementById("wa-modal-target-disp");
+      if (pBadge) pBadge.textContent = (d.provider || "Fonnte").toUpperCase();
+      if (tDisp) {
+        tDisp.textContent = d.target_group || "(Belum Ditentukan - Klik Pengaturan)";
+        tDisp.style.color = d.target_group ? "#065f46" : "#b91c1c";
+      }
+    }
+  } catch (err) {
+    console.error("Gagal load WA settings:", err);
+  }
+
+  // Reset alert
+  const alertEl = document.getElementById("wa-push-status-alert");
+  if (alertEl) alertEl.classList.add("d-none");
+
+  // Show modal
+  const bsModal = new bootstrap.Modal(modalEl);
+  bsModal.show();
+
+  // Render HD snapshot in background
+  renderWaTableSnapshot();
+}
+
+async function renderWaTableSnapshot() {
+  const card = document.getElementById("card-new-quota-harian");
+  const loadingEl = document.getElementById("wa-snapshot-loading");
+  const imgEl = document.getElementById("wa-snapshot-preview-img");
+
+  if (loadingEl) loadingEl.classList.remove("d-none");
+  if (imgEl) imgEl.classList.add("d-none");
+
+  if (!card || typeof html2canvas === "undefined") {
+    if (loadingEl) loadingEl.textContent = "html2canvas belum siap.";
+    return;
+  }
+
+  const rawDate = document.getElementById("dq-date-input") ? document.getElementById("dq-date-input").value : "";
+  const dateFormatted = document.getElementById("dq-header-date-topright") ? document.getElementById("dq-header-date-topright").textContent.trim() : rawDate;
+
+  try {
+    const canvas = await html2canvas(card, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: "#ffffff",
+      logging: false,
+      ignoreElements: (el) => el.classList && el.classList.contains("no-capture"),
+      onclone: (clonedDoc) => {
+        clonedDoc.querySelectorAll(".no-capture").forEach(el => el.style.setProperty("display", "none", "important"));
+        const originalInputs = document.querySelectorAll("#card-new-quota-harian .bal-cell");
+        const clonedInputs = clonedDoc.querySelectorAll("#card-new-quota-harian .bal-cell");
+        clonedInputs.forEach((clInp, idx) => {
+          const origInp = originalInputs[idx];
+          const val = origInp ? parseInt(origInp.value, 10) || 0 : 0;
+          const parent = clInp.parentElement;
+          const span = clonedDoc.createElement("span");
+          span.style.fontWeight = val > 0 ? "700" : "500";
+          span.style.fontSize = "13px";
+          span.style.fontFamily = "inherit";
+          span.style.color = val > 0 ? "#0f172a" : "#94a3b8";
+          span.textContent = fmtNum(val);
+          parent.replaceChild(span, clInp);
+          parent.style.textAlign = "right";
+          parent.style.padding = "6px 8px";
+        });
+        const clonedCard = clonedDoc.getElementById("card-new-quota-harian");
+        if (clonedCard) {
+          clonedCard.style.boxShadow = "none";
+          clonedCard.style.borderRadius = "8px";
+          clonedCard.style.border = "1px solid #cbd5e1";
+          clonedCard.style.overflow = "hidden";
+          clonedCard.style.margin = "0";
+          const footerDiv = clonedDoc.createElement("div");
+          footerDiv.style.cssText = "padding: 8px 16px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #64748b; font-family: inherit;";
+          const leftSpan = clonedDoc.createElement("span");
+          leftSpan.innerHTML = "<b style='color:#0f172a;'>PT DAYA ADICIPTA MOTORA</b> &bull; DDC Logistics &amp; Distribution Engine";
+          const rightSpan = clonedDoc.createElement("span");
+          const now = new Date();
+          const timeStr = now.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }) + " " + now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+          rightSpan.innerHTML = `Tanggal DO: <b style="color: #0284c7;">${dateFormatted}</b> &bull; Digenerate: ${timeStr}`;
+          footerDiv.appendChild(leftSpan);
+          footerDiv.appendChild(rightSpan);
+          clonedCard.appendChild(footerDiv);
+        }
+      }
+    });
+
+    currentWaSnapshotBase64 = canvas.toDataURL("image/png");
+    if (imgEl) {
+      imgEl.src = currentWaSnapshotBase64;
+      imgEl.classList.remove("d-none");
+    }
+    if (loadingEl) loadingEl.classList.add("d-none");
+
+    // Copy ke clipboard agar pengguna bisa langsung paste juga jika mau
+    try {
+      canvas.toBlob(blob => {
+        if (blob && navigator.clipboard && navigator.clipboard.write) {
+          navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        }
+      }, "image/png");
+    } catch (e) {}
+
+  } catch (err) {
+    console.error("Gagal render snapshot WA:", err);
+    if (loadingEl) loadingEl.textContent = "Gagal memproses gambar: " + err.message;
+  }
+}
+
+async function executePushWaHeadless() {
+  const btn = document.getElementById("btn-send-wa-headless");
+  const alertEl = document.getElementById("wa-push-status-alert");
+  const msg = document.getElementById("wa-message-textarea") ? document.getElementById("wa-message-textarea").value : "";
+  const rawDate = document.getElementById("dq-date-input") ? document.getElementById("dq-date-input").value : "";
+
+  if (alertEl) alertEl.classList.add("d-none");
+
+  const origBtnText = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2" role="status"></span> Mengirim ke WA Group...`;
+  }
+
+  try {
+    const payload = {
+      tanggal: rawDate,
+      message: msg,
+      image_base64: currentWaSnapshotBase64
+    };
+
+    const res = await fetch("/api/push_wa_quota_headless", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+
+    if (res.ok && data.status === "success") {
+      const modalEl = document.getElementById("modal-push-wa-group");
+      if (modalEl) {
+        const bsModal = bootstrap.Modal.getInstance(modalEl);
+        if (bsModal) bsModal.hide();
+      }
+      showAlert("Pesan dan snapshot tabel kuota berhasil dikirim otomatis ke WA Group!", "success");
+    } else {
+      const errMsg = data.message || "Gagal mengirim via WhatsApp Gateway.";
+      if (alertEl) {
+        alertEl.textContent = errMsg;
+        alertEl.classList.remove("d-none");
+      }
+      if (errMsg.includes("Token") || errMsg.includes("Target Group")) {
+        setTimeout(() => openWaConfigModal(), 1200);
+      }
+    }
+  } catch (err) {
+    console.error("Error headless push:", err);
+    if (alertEl) {
+      alertEl.textContent = "Koneksi gagal: " + err.message;
+      alertEl.classList.remove("d-none");
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origBtnText;
+    }
+  }
+}
+
+function copyWaTextOnly() {
+  const msgTextarea = document.getElementById("wa-message-textarea");
+  if (msgTextarea) {
+    navigator.clipboard.writeText(msgTextarea.value);
+    showAlert("Teks format WhatsApp berhasil disalin ke Clipboard!", "success");
+  }
+}
+
+function fallbackOpenWaWeb() {
+  const msg = document.getElementById("wa-message-textarea") ? document.getElementById("wa-message-textarea").value : "";
+  const encodedMsg = encodeURIComponent(msg);
+  window.open(`https://web.whatsapp.com/send?text=${encodedMsg}`, "_blank");
+  showAlert("WhatsApp Web dibuka! Gambar tabel sudah ada di Clipboard, silakan tekan Ctrl + V pada kolom chat.", "info");
+}
+
+async function openWaConfigModal() {
+  const modalEl = document.getElementById("modal-wa-gateway-config");
+  if (!modalEl) return;
+
+  try {
+    const res = await fetch("/api/wa_settings");
+    const d = await res.json();
+    if (d.status === "ok") {
+      if (document.getElementById("wa-cfg-provider")) document.getElementById("wa-cfg-provider").value = d.provider || "fonnte";
+      if (document.getElementById("wa-cfg-target")) document.getElementById("wa-cfg-target").value = d.target_group || "";
+      if (document.getElementById("wa-cfg-endpoint")) document.getElementById("wa-cfg-endpoint").value = d.endpoint || "";
+      const tStat = document.getElementById("wa-cfg-token-status");
+      if (tStat) {
+        tStat.textContent = d.has_token ? `Tersimpan (${d.masked_token})` : "Belum Diatur";
+        tStat.className = d.has_token ? "badge bg-success-lt text-success" : "badge bg-warning-lt text-warning";
+      }
+      toggleEndpointWrapper();
+    }
+  } catch (err) {
+    console.error("Gagal load config WA:", err);
+  }
+
+  const bsModal = new bootstrap.Modal(modalEl);
+  bsModal.show();
+}
+
+function toggleEndpointWrapper() {
+  const prov = document.getElementById("wa-cfg-provider") ? document.getElementById("wa-cfg-provider").value : "fonnte";
+  const wrp = document.getElementById("wa-cfg-endpoint-wrapper");
+  if (wrp) {
+    wrp.style.display = (prov === "waha") ? "block" : "none";
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const selProv = document.getElementById("wa-cfg-provider");
+  if (selProv) selProv.addEventListener("change", toggleEndpointWrapper);
+});
+
+function toggleWaTokenVisibility() {
+  const inp = document.getElementById("wa-cfg-token");
+  const icon = document.getElementById("wa-token-eye-icon");
+  if (inp) {
+    if (inp.type === "password") {
+      inp.type = "text";
+      if (icon) icon.className = "ti ti-eye-off";
+    } else {
+      inp.type = "password";
+      if (icon) icon.className = "ti ti-eye";
+    }
+  }
+}
+
+async function saveWaGatewayConfig() {
+  const btn = document.getElementById("btn-save-wa-config");
+  const alertEl = document.getElementById("wa-cfg-alert");
+  const provider = document.getElementById("wa-cfg-provider") ? document.getElementById("wa-cfg-provider").value : "fonnte";
+  const target = document.getElementById("wa-cfg-target") ? document.getElementById("wa-cfg-target").value.trim() : "";
+  const token = document.getElementById("wa-cfg-token") ? document.getElementById("wa-cfg-token").value.trim() : "";
+  const endpoint = document.getElementById("wa-cfg-endpoint") ? document.getElementById("wa-cfg-endpoint").value.trim() : "";
+
+  if (alertEl) alertEl.classList.add("d-none");
+
+  const origText = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Menyimpan...`;
+  }
+
+  try {
+    const res = await fetch("/api/wa_settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: provider,
+        target_group: target,
+        token: token,
+        endpoint: endpoint
+      })
+    });
+    const data = await res.json();
+    if (res.ok && data.status === "ok") {
+      if (alertEl) {
+        alertEl.textContent = "Pengaturan WhatsApp Gateway berhasil disimpan!";
+        alertEl.className = "alert alert-success py-2 px-3 mb-0";
+        alertEl.classList.remove("d-none");
+      }
+      setTimeout(() => {
+        const modalEl = document.getElementById("modal-wa-gateway-config");
+        if (modalEl) {
+          const bsModal = bootstrap.Modal.getInstance(modalEl);
+          if (bsModal) bsModal.hide();
+        }
+        showAlert("Pengaturan WhatsApp Gateway berhasil diperbarui!", "success");
+      }, 1000);
+    } else {
+      if (alertEl) {
+        alertEl.textContent = data.message || "Gagal menyimpan pengaturan.";
+        alertEl.className = "alert alert-danger py-2 px-3 mb-0";
+        alertEl.classList.remove("d-none");
+      }
+    }
+  } catch (err) {
+    console.error("Error saving config:", err);
+    if (alertEl) {
+      alertEl.textContent = "Koneksi gagal: " + err.message;
+      alertEl.className = "alert alert-danger py-2 px-3 mb-0";
+      alertEl.classList.remove("d-none");
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origText;
+    }
+  }
+}
 
 
 async function copyCanvasImageToClipboard(canvas, filename, dateFormatted) {
@@ -22565,6 +22962,149 @@ async function shareMtdGapTable(action) {
 
 
 
+
+
+<!-- MODAL PUSH HEADLESS WA GROUP (KUOTA HARIAN H-1) -->
+<div class="modal modal-blur fade" id="modal-push-wa-group" tabindex="-1" role="dialog" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+    <div class="modal-content shadow-lg border-success">
+      <div class="modal-header bg-success text-white py-2">
+        <div class="d-flex align-items-center gap-2">
+          <i class="ti ti-brand-whatsapp fs-2 text-white"></i>
+          <div>
+            <h5 class="modal-title fw-bold mb-0">Push Kuota Harian ke WA Group</h5>
+            <small class="text-white-50">Headless API Broadcast — Standar Distribusi DAM</small>
+          </div>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+
+      <div class="modal-body p-3">
+        <!-- Target Info & Config Button -->
+        <div class="d-flex justify-content-between align-items-center bg-light p-2 rounded mb-3 border">
+          <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-success-lt text-success fw-bold px-2 py-1" id="wa-modal-provider-badge">Fonnte</span>
+            <span class="text-muted small">Target Group:</span>
+            <span class="fw-bold text-dark font-monospace" id="wa-modal-target-disp">Memuat...</span>
+          </div>
+          <button type="button" class="btn btn-xs btn-outline-secondary d-flex align-items-center py-1 px-2" onclick="openWaConfigModal()" title="Buka Pengaturan API WhatsApp">
+            <i class="ti ti-settings me-1"></i> Pengaturan API
+          </button>
+        </div>
+
+        <div class="row g-3">
+          <!-- Kolom Kiri: Template Teks Pesan Resmi -->
+          <div class="col-md-7">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="form-label fw-bold mb-0">Format Pesan WhatsApp (Resmi DAM):</label>
+              <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" onclick="copyWaTextOnly()" title="Salin Teks ke Clipboard">
+                <i class="ti ti-copy me-1"></i> Salin Teks
+              </button>
+            </div>
+            <textarea id="wa-message-textarea" class="form-control font-monospace text-dark" rows="12" style="font-size: 0.88rem; line-height: 1.45;"></textarea>
+            <small class="text-muted d-block mt-1">
+              <i class="ti ti-info-circle me-1 text-primary"></i>
+              Tanggal kuota otomatis disesuaikan dengan tanggal aktif tabel. Anda dapat mengubah teks di atas jika diperlukan sebelum dikirim.
+            </small>
+          </div>
+
+          <!-- Kolom Kanan: Pratinjau Gambar Tabel Snapshot -->
+          <div class="col-md-5">
+            <label class="form-label fw-bold mb-1">Pratinjau Snapshot Tabel:</label>
+            <div id="wa-snapshot-preview-container" class="border rounded p-1 bg-light text-center" style="min-height: 240px; display: flex; align-items: center; justify-content: center; overflow: hidden;">
+              <span class="text-muted small" id="wa-snapshot-loading">
+                <span class="spinner-border spinner-border-sm me-1" role="status"></span> Merender gambar HD...
+              </span>
+              <img id="wa-snapshot-preview-img" src="" alt="Pratinjau Tabel" class="img-fluid rounded border shadow-xs d-none" style="max-height: 260px; object-fit: contain;">
+            </div>
+            <small class="text-success fw-bold d-block mt-1">
+              <i class="ti ti-check me-1"></i> Resolusi HD 2x Retina & Watermark Resmi DAM
+            </small>
+          </div>
+        </div>
+
+        <!-- Alert Status Pesan -->
+        <div id="wa-push-status-alert" class="alert alert-danger py-2 px-3 mt-3 d-none mb-0" role="alert"></div>
+      </div>
+
+      <div class="modal-footer d-flex justify-content-between py-2 bg-light">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Tutup</button>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-outline-success d-flex align-items-center" onclick="fallbackOpenWaWeb()" title="Buka WhatsApp Web dan paste manual">
+            <i class="ti ti-external-link me-1"></i> Buka WA Web
+          </button>
+          <button type="button" class="btn btn-success fw-bold d-flex align-items-center" id="btn-send-wa-headless" onclick="executePushWaHeadless()">
+            <i class="ti ti-send me-1"></i> Kirim ke WA Group Sekarang
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL PENGATURAN WA GATEWAY API -->
+<div class="modal modal-blur fade" id="modal-wa-gateway-config" tabindex="-1" role="dialog" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" role="document">
+    <div class="modal-content shadow-lg border-secondary">
+      <div class="modal-header bg-dark text-white py-2">
+        <div class="d-flex align-items-center gap-2">
+          <i class="ti ti-settings fs-2 text-white"></i>
+          <div>
+            <h5 class="modal-title fw-bold mb-0">Pengaturan WhatsApp Gateway API</h5>
+            <small class="text-white-50">Konfigurasi Token & Target Group Headless</small>
+          </div>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+
+      <div class="modal-body p-3">
+        <div class="mb-3">
+          <label class="form-label fw-bold">Provider Gateway API</label>
+          <select id="wa-cfg-provider" class="form-select">
+            <option value="fonnte" selected>Fonnte (Rekomendasi - Layanan Gateway Indonesia)</option>
+            <option value="waha">WAHA (WhatsApp HTTP API - Self-Hosted Docker)</option>
+          </select>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label fw-bold">Target Group ID / Nomor WhatsApp</label>
+          <input type="text" id="wa-cfg-target" class="form-control font-monospace" placeholder="Contoh: 120363024829392@g.us atau ID Grup Fonnte">
+          <small class="text-muted">
+            Untuk grup WhatsApp, gunakan Group ID (biasanya berakhiran <code>@g.us</code> atau kode grup yang tertera di menu Device Fonnte).
+          </small>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label fw-bold d-flex justify-content-between align-items-center">
+            <span>API Token / Secret Key</span>
+            <span class="badge bg-light text-dark fw-normal" id="wa-cfg-token-status">Belum Diatur</span>
+          </label>
+          <div class="input-group">
+            <input type="password" id="wa-cfg-token" class="form-control font-monospace" placeholder="Masukkan Token API Fonnte / WAHA">
+            <button class="btn btn-outline-secondary" type="button" onclick="toggleWaTokenVisibility()">
+              <i class="ti ti-eye" id="wa-token-eye-icon"></i>
+            </button>
+          </div>
+          <small class="text-muted">Token tersimpan aman di server lokal operasional Anda.</small>
+        </div>
+
+        <div class="mb-2" id="wa-cfg-endpoint-wrapper" style="display: none;">
+          <label class="form-label fw-bold">Custom Endpoint URL (Khusus WAHA / Webhook)</label>
+          <input type="text" id="wa-cfg-endpoint" class="form-control font-monospace" placeholder="http://localhost:3000">
+        </div>
+
+        <div id="wa-cfg-alert" class="alert alert-info py-2 px-3 mb-0 d-none" role="alert"></div>
+      </div>
+
+      <div class="modal-footer d-flex justify-content-between py-2 bg-light">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Tutup</button>
+        <button type="button" class="btn btn-primary fw-bold" id="btn-save-wa-config" onclick="saveWaGatewayConfig()">
+          <i class="ti ti-device-floppy me-1"></i> Simpan Pengaturan
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- TOAST NOTIFIKASI SHARE WHATSAPP -->
 

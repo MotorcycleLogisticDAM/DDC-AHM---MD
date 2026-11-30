@@ -16,6 +16,7 @@ from engine_ddc import (
     calculate_all_plants_daily_allocation,
     calculate_mtd_gap_monitoring,
 )
+from wa_gateway import dispatch_wa_headless
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -143,6 +144,86 @@ def api_app_state():
     else:
         state = load_app_state()
         return jsonify({"status": "ok", "state": state})
+
+
+@app.route("/api/wa_settings", methods=["GET", "POST"])
+def api_wa_settings():
+    """Endpoint untuk membaca dan menyimpan konfigurasi WhatsApp Gateway Headless API."""
+    state = load_app_state()
+    if request.method == "POST":
+        try:
+            payload = request.get_json(force=True) or {}
+            provider = payload.get("provider", "fonnte").lower().strip()
+            token = payload.get("token")
+            target = payload.get("target_group", "").strip()
+            endpoint = payload.get("endpoint", "").strip()
+
+            state["wa_provider"] = provider
+            state["wa_target"] = target
+            state["wa_endpoint"] = endpoint
+            if token is not None and token.strip() != "":
+                state["wa_token"] = token.strip()
+
+            save_app_state(state)
+            return jsonify({
+                "status": "ok",
+                "message": "Konfigurasi WhatsApp Gateway berhasil disimpan!"
+            })
+        except Exception as e:
+            return jsonify({"status": "error", "message": str(e)}), 500
+    else:
+        token = state.get("wa_token", "")
+        masked_token = (token[:4] + "****" + token[-4:]) if len(token) >= 8 else ("****" if token else "")
+        return jsonify({
+            "status": "ok",
+            "provider": state.get("wa_provider", "fonnte"),
+            "target_group": state.get("wa_target", ""),
+            "endpoint": state.get("wa_endpoint", ""),
+            "has_token": bool(token),
+            "masked_token": masked_token
+        })
+
+
+@app.route("/api/push_wa_quota_headless", methods=["POST"])
+def api_push_wa_quota_headless():
+    """Endpoint untuk mengirim pesan alokasi kuota harian & gambar snapshot tabel ke WhatsApp Group secara headless."""
+    try:
+        payload = request.get_json(force=True) or {}
+        state = load_app_state()
+
+        provider = payload.get("provider") or state.get("wa_provider", "fonnte")
+        token = payload.get("token") or state.get("wa_token", "")
+        target = payload.get("target_group") or state.get("wa_target", "")
+        endpoint = payload.get("endpoint") or state.get("wa_endpoint", "")
+        message = payload.get("message", "")
+        image_b64 = payload.get("image_base64", None)
+
+        if not target:
+            return jsonify({
+                "status": "error",
+                "message": "Target WhatsApp Group belum ditentukan. Silakan atur Target Group ID terlebih dahulu di Pengaturan WA."
+            }), 400
+
+        if not token and provider in ["fonnte", "whacenter"]:
+            return jsonify({
+                "status": "error",
+                "message": f"API Token untuk provider {provider.upper()} belum diisi. Silakan masukkan token API di Pengaturan WA."
+            }), 400
+
+        result = dispatch_wa_headless(
+            provider=provider,
+            token=token,
+            target=target,
+            message=message,
+            image_base64=image_b64,
+            endpoint=endpoint
+        )
+
+        status_code = 200 if result.get("status") == "success" else 400
+        return jsonify(result), status_code
+
+    except Exception as e:
+        return jsonify({"status": "error", "message": f"Terjadi kesalahan saat memproses pengiriman WA: {str(e)}"}), 500
 
 
 @app.route("/api/calendar", methods=["GET"])
