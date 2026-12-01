@@ -12322,6 +12322,17 @@ async function calculateDailyQuota(useCustomInputs, forceRebalance = false, isSi
     window._lastCalculatedDqDate = tanggal;
     window._dqTargetShares = d.target_shares || {};
     if (d.mtd_monitoring) {
+      // Simpan basis MTD hari-hari sebelumnya (sebelum tanggal aktif) agar perubahan sel tabel langsung sync ke MTD Gap
+      const srvRows = (d.saved_rows && d.saved_rows.length === EXPEDITIONS.length) ? d.saved_rows : (d.balanced_rows || []);
+      window._mtdBasePriorMap = {};
+      window._mtdTargetPctMap = {};
+      window._mtdCutoffDate = d.mtd_monitoring.cutoff_date || tanggal;
+      (d.mtd_monitoring.rows || []).forEach(mr => {
+        const sr = srvRows.find(r => r.XPDC === mr.Ekspedisi);
+        const curQty = sr ? (parseInt(sr.GRAND_TOTAL, 10) || 0) : 0;
+        window._mtdBasePriorMap[mr.Ekspedisi] = Math.max(0, (mr.MTD_Quota_Per_Day || 0) - curQty);
+        window._mtdTargetPctMap[mr.Ekspedisi] = mr.Quota_Pct || 0;
+      });
       renderMtdGapTable(d.mtd_monitoring);
     }
     // Update Badge Status Rule FM8 PUNINAR
@@ -13042,10 +13053,97 @@ function recalcEditableTable() {
     }
   }
 
+  // Sinkronisasi Real-Time ke Tabel MTD QUOTA PER DAY & GAP MONITORING saat user edit/hitung tabel Kuota Harian
+  if (window._mtdBasePriorMap && window._mtdTargetPctMap) {
+    updateLiveMtdGapFromTable(rowTotals);
+  }
+}
 
+function updateLiveMtdGapFromTable(rowTotals) {
+  if (!window._mtdBasePriorMap || !window._mtdTargetPctMap) return;
+  const mtdActual = {};
+  let totActual = 0;
+  EXPEDITIONS.forEach((x, idx) => {
+    const val = (window._mtdBasePriorMap[x] || 0) + (rowTotals[idx] || 0);
+    mtdActual[x] = val;
+    totActual += val;
+  });
 
+  // Normalisasi target %
+  let totTargetPct = 0;
+  const normPct = {};
+  EXPEDITIONS.forEach(x => {
+    const raw = parseFloat(window._mtdTargetPctMap[x] || 0);
+    const dec = raw > 1.0 ? raw / 100.0 : raw;
+    normPct[x] = dec;
+    totTargetPct += dec;
+  });
+  if (totTargetPct > 0) {
+    EXPEDITIONS.forEach(x => { normPct[x] = normPct[x] / totTargetPct; });
+  }
 
+  // Target kuota teoritis MTD = ROUND(totActual * target_pct) dengan zero-sum balance
+  const rawTeo = {};
+  const roundTeo = {};
+  let sumRound = 0;
+  EXPEDITIONS.forEach(x => {
+    rawTeo[x] = totActual * (normPct[x] || 0);
+    roundTeo[x] = Math.round(rawTeo[x]);
+    sumRound += roundTeo[x];
+  });
+  const diffTeo = totActual - sumRound;
+  if (diffTeo !== 0 && totActual > 0) {
+    const sortedRem = [...EXPEDITIONS].sort((a, b) => {
+      const remA = rawTeo[a] - roundTeo[a];
+      const remB = rawTeo[b] - roundTeo[b];
+      return diffTeo > 0 ? (remB - remA) : (remA - remB);
+    });
+    for (let i = 0; i < Math.abs(diffTeo); i++) {
+      const x = sortedRem[i % sortedRem.length];
+      roundTeo[x] += (diffTeo > 0 ? 1 : -1);
+    }
+  }
 
+  const rows = [];
+  let sumGap = 0;
+  let sumGapPct = 0;
+  EXPEDITIONS.forEach(x => {
+    const actU = mtdActual[x];
+    const teoU = roundTeo[x];
+    const gapU = actU - teoU;
+    const qPct = parseFloat((normPct[x] * 100.0).toFixed(2));
+    const actPct = totActual > 0 ? parseFloat((actU / totActual * 100.0).toFixed(2)) : 0;
+    const gapPct = parseFloat((actPct - qPct).toFixed(4));
+    sumGap += gapU;
+    sumGapPct += gapPct;
+    rows.push({
+      Ekspedisi: x,
+      MTD_Quota: teoU,
+      MTD_Quota_Teoritis: teoU,
+      Quota_Pct: qPct,
+      MTD_Quota_Per_Day: actU,
+      Actual_Pct: actPct,
+      GAP_UNIT_RAW: gapU,
+      GAP_UNIT: gapU,
+      GAP_PCT: gapPct
+    });
+  });
+
+  renderMtdGapTable({
+    cutoff_date: window._mtdCutoffDate || "",
+    is_zero_sum: (sumGap === 0),
+    rows: rows,
+    totals: {
+      Ekspedisi: "TOTAL",
+      MTD_Quota: totActual,
+      MTD_Quota_Teoritis: totActual,
+      Quota_Pct: 100.00,
+      MTD_Quota_Per_Day: totActual,
+      Actual_Pct: totActual > 0 ? 100.00 : 0.00,
+      GAP_UNIT: sumGap,
+      GAP_PCT: parseFloat(sumGapPct.toFixed(4))
+    }
+  });
 }
 
 

@@ -478,7 +478,11 @@ def api_mtd_gap_monitoring():
     c_year = int(clean_cutoff[:4])
     c_month = int(clean_cutoff[5:7])
 
-    # 1. Ambil target bulanan %
+    # 1. Ambil Quota % Matrix
+    mq = calculate_monthly_quota(db.get_sl_data(), target_month=c_month, target_year=c_year)
+    pct_matrix = mq.get("pct_matrix", {})
+
+    # 2. Ambil target bulanan % (konsisten dengan /api/daily_quota)
     target_bulanan_plan = db.get_target_bulanan(tahun=c_year, bulan=c_month)
     monthly_target_pct = {}
     if target_bulanan_plan and target_bulanan_plan.get("TOTAL_TARGET"):
@@ -488,18 +492,19 @@ def api_mtd_gap_monitoring():
                 x: round(float(target_bulanan_plan["TARGETS"].get(x, 0)) / tot_tb * 100.0, 2)
                 for x in EXPEDITIONS
             }
+    if not monthly_target_pct and pct_matrix:
+        monthly_target_pct = {
+            x: round(float(pct_matrix[x]["TARGET_PCT"]) * 100.0, 2)
+            for x in EXPEDITIONS if x in pct_matrix
+        }
     if not monthly_target_pct:
         monthly_target_pct = {
-            "TUNAS MUDA": 30.41,
-            "RJTM": 25.36,
-            "LBK": 14.77,
-            "WSS": 17.61,
-            "PUNINAR": 11.85,
+            "TUNAS MUDA": 30.46,
+            "RJTM": 25.30,
+            "LBK": 14.83,
+            "WSS": 17.60,
+            "PUNINAR": 11.80,
         }
-
-    # 2. Ambil Quota % Matrix
-    mq = calculate_monthly_quota(db.get_sl_data(), target_month=c_month, target_year=c_year)
-    pct_matrix = mq.get("pct_matrix", {})
 
     # 3. Ambil data histori alokasi harian yang sudah dirilis & DO
     alloc_history = db.get_saved_daily_allocations()
