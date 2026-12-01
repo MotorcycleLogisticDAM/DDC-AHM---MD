@@ -208,6 +208,7 @@ def solve_perfect_target_daily_quota(
     target_pct,
     rolling_winner="TUNAS MUDA",
     puninar_fm8_eligible=False,
+    prior_mtd_actual=None,
 ):
     """
     Rule Pembagian Alokasi Kuota Presisi & Auto-Balancing per Plant (Sesuai Standar Operasional AHM Logistik):
@@ -225,16 +226,43 @@ def solve_perfect_target_daily_quota(
     8. FM6 (Cibitung Lama):
        - Auto-Balancing Tahap Akhir: Menampung kebutuhan sisa TUNAS MUDA & RJTM (54-64 u/rit) untuk memenuhi target.
        - Sisa kuota FM6 dialokasikan penuh ke Group B (LBK, WSS, PUNINAR) dalam rit trailer standar.
-    9. Kepatuhan Target Bulanan:
-       - % akhir per ekspedisi konsisten minimal = sama dengan Target Bulanan % Share.
+    9. Kepatuhan Target Bulanan & Kompensasi GAP MTD:
+       - % akhir per ekspedisi konsisten dengan Target Bulanan % Share, dan jika terdapat GAP MTD dari hari sebelumnya
+         di bulan berjalan, alokasi hari ini otomatis menyesuaikan untuk menutup GAP MTD menuju 0.
        - Total kolom per plant sama persis dengan DO Pabrik per plant.
     """
     if total_do <= 0:
         return {x: {p: 0 for p in PLANTS} for x in EXPEDITIONS}
 
-    target_units = _round_preserving_sum(
+    base_target_units = _round_preserving_sum(
         {x: target_pct[x] * total_do for x in EXPEDITIONS}, total_do
     )
+
+    # Kompensasi otomatis GAP MTD dari hari-hari sebelumnya di bulan berjalan (maks +/- 2% dari total_do)
+    target_units = dict(base_target_units)
+    if prior_mtd_actual and isinstance(prior_mtd_actual, dict):
+        tot_prior = sum(int(prior_mtd_actual.get(x, 0)) for x in EXPEDITIONS)
+        if tot_prior > 0:
+            mtd_total = tot_prior + total_do
+            mtd_target_units = _round_preserving_sum(
+                {x: target_pct[x] * mtd_total for x in EXPEDITIONS}, mtd_total
+            )
+            max_shift = max(15, int(round(total_do * 0.02)))
+            raw_needed = {
+                x: max(0, min(total_do, mtd_target_units[x] - int(prior_mtd_actual.get(x, 0))))
+                for x in EXPEDITIONS
+            }
+            # Batasi pergeseran agar proporsi harian tidak terlalu menyimpang jika gap lama sangat besar
+            clamped = {}
+            for x in EXPEDITIONS:
+                delta = raw_needed[x] - base_target_units[x]
+                if delta > max_shift:
+                    delta = max_shift
+                elif delta < -max_shift:
+                    delta = -max_shift
+                clamped[x] = max(0, base_target_units[x] + delta)
+            target_units = _round_preserving_sum(clamped, total_do)
+
     alloc = {x: {p: 0 for p in PLANTS} for x in EXPEDITIONS}
     rem_target = {x: target_units[x] for x in EXPEDITIONS}
 
@@ -1048,6 +1076,7 @@ def calculate_and_balance_daily_quota(
     tolerance_pct=0.10,
     target_pct_override=None,
     puninar_fm8_eligible=False,
+    prior_mtd_actual=None,
 ):
     """
     Menghitung Kuota Harian (Unit) dari DO Harian dan Kuota Bulanan (%).
@@ -1157,6 +1186,7 @@ def calculate_and_balance_daily_quota(
             target_pct,
             rolling_winner=rolling_winner,
             puninar_fm8_eligible=puninar_fm8_eligible,
+            prior_mtd_actual=prior_mtd_actual,
         )
 
     enforce_tgt = (mode != "excel_formula")

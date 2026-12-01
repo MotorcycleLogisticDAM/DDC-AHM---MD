@@ -372,6 +372,18 @@ def api_daily_quota():
             puninar_fm8_eligible = True
             puninar_fm8_reason = "Otomatis: PUNINAR belum mendapat FM8 dalam 5 hari terakhir (Jatah 5 hari 1x aktif 54 u)"
 
+    saved_all = db.get_saved_daily_allocations()
+    clean_tgl = str(tanggal)[:10]
+    start_of_month = f"{clean_tgl[:7]}-01"
+    prior_mtd_actual = {x: 0 for x in EXPEDITIONS}
+    for r in saved_all:
+        rtgl = str(r.get("TANGGAL", r.get("tanggal", "")))[:10]
+        rst = str(r.get("STATUS", r.get("status", "RELEASED"))).upper()
+        if rtgl and (start_of_month <= rtgl < clean_tgl) and rst in ["RELEASED", "NORMAL", "SAVED"]:
+            rx = r.get("XPDC", r.get("xpdc"))
+            if rx in prior_mtd_actual:
+                prior_mtd_actual[rx] += int(r.get("GRAND_TOTAL", r.get("final_allocated_qty", 0)))
+
     dq = calculate_and_balance_daily_quota(
         do_dict,
         mq["pct_matrix"],
@@ -379,9 +391,9 @@ def api_daily_quota():
         mode=mode,
         target_pct_override=target_pct_dict,
         puninar_fm8_eligible=puninar_fm8_eligible,
+        prior_mtd_actual=prior_mtd_actual if sum(prior_mtd_actual.values()) > 0 else None,
     )
 
-    saved_all = db.get_saved_daily_allocations()
     saved_sub = [r for r in saved_all if r["TANGGAL"] == tanggal]
     saved_rows = []
     for x in EXPEDITIONS:
