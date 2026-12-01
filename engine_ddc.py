@@ -509,6 +509,208 @@ def solve_perfect_target_daily_quota(
         top_exp = max(tri_group, key=lambda x: alloc[x]["FM6"])
         alloc[top_exp]["FM6"] += gap_6
 
+    # 10. Polishing Modular Ritase Trailer (54-64 u/rit) agar semua angka rapi & tetap patuh % target (+/- 0-1 u)
+    alloc = _polish_trailer_modular_alloc(
+        alloc, do_clean, target_units, puninar_fm8_eligible=puninar_fm8_eligible
+    )
+    return alloc
+
+
+def _trailer_deadzone_penalty(u, allow_engkel=False):
+    """
+    Mengukur jarak angka alokasi u ke rentang kapasitas ritase trailer standar (54-64 unit/rit).
+    Bernilai 0.0 jika u == 0 atau masuk kelipatan [54*k, 64*k] (k >= 1).
+    """
+    if u <= 0:
+        return 0.0
+    if allow_engkel and u in (44, 88):
+        return 0.0
+    if u >= 324:
+        return 0.0
+
+    bands = [(0, 0), (54, 64), (108, 128), (162, 192), (216, 256), (270, 320), (324, 99999)]
+    min_dist = 999999
+    for lo, hi in bands:
+        if lo <= u <= hi:
+            return 0.0
+        dist = min(abs(u - lo), abs(u - hi))
+        if dist < min_dist:
+            min_dist = dist
+    return float(min_dist * min_dist) + (50.0 if 1 <= u < 44 else 0.0)
+
+
+def _polish_trailer_modular_alloc(alloc, do_clean, target_units, puninar_fm8_eligible=False):
+    """
+    Mengoptimalkan pembagian unit antar plant (FM6, FM6A, FM7, FM8) sehingga setiap sel
+    membentuk jumlah ritase trailer standar yang rapi (54-64 u/rit) sekaligus tetap beracuan
+    presisi ke % target masing-masing ekspedisi (+/- 0-1 unit).
+    """
+    allowed = {
+        "FM6A": ["LBK", "WSS", "PUNINAR"] if do_clean.get("FM6A", 0) > 64 else ["PUNINAR"],
+        "FM8": ["TUNAS MUDA", "RJTM", "LBK", "WSS"] + (["PUNINAR"] if puninar_fm8_eligible else []),
+        "FM7": ["TUNAS MUDA", "RJTM"],
+        "FM6": list(EXPEDITIONS),
+    }
+    trailer_plants = [p for p in ["FM6A", "FM8", "FM7", "FM6"] if do_clean.get(p, 0) > 0]
+    if not trailer_plants:
+        return alloc
+
+    def calc_cost(a):
+        gt = {x: sum(a[x][p] for p in PLANTS) for x in EXPEDITIONS}
+        gap_cost = 0.0
+        for x in EXPEDITIONS:
+            diff = abs(gt[x] - target_units[x])
+            if diff <= 1:
+                gap_cost += diff * 5.0
+            elif diff <= 2:
+                gap_cost += 10.0 + (diff - 1) * 50.0
+            else:
+                gap_cost += 200.0 + (diff * diff) * 100.0
+
+        tr_cost = 0.0
+        for x in EXPEDITIONS:
+            for p in ["FM6", "FM6A", "FM7", "FM8", "FM9"]:
+                if do_clean.get(p, 0) <= 0:
+                    continue
+                u = a[x][p]
+                allow_eng = (p == "FM8" and x == "TUNAS MUDA" and do_clean.get("FM8", 0) <= 270)
+                tr_cost += _trailer_deadzone_penalty(u, allow_engkel=allow_eng)
+
+        if puninar_fm8_eligible and do_clean.get("FM8", 0) >= 54:
+            p8 = a["PUNINAR"]["FM8"]
+            if p8 == 0:
+                tr_cost += 500.0
+            elif not (54 <= p8 <= 64):
+                tr_cost += 300.0
+
+        if do_clean.get("FM8", 0) > 270:
+            for x in ["TUNAS MUDA", "RJTM", "LBK", "WSS"]:
+                u8 = a[x]["FM8"]
+                if u8 == 0:
+                    tr_cost += 120.0
+                elif u8 > 192:
+                    tr_cost += 20.0
+
+        style_cost = 0.0
+        for x in ["TUNAS MUDA", "RJTM"]:
+            if a[x]["FM6"] > 64:
+                style_cost += 15.0 + (a[x]["FM6"] - 64) * 0.2
+        for x in EXPEDITIONS:
+            for p in ["FM6", "FM6A", "FM7", "FM8"]:
+                u = a[x][p]
+                if u > 0 and u % 2 != 0:
+                    style_cost += 0.2
+                if x == "PUNINAR" and u > 0 and u % 5 != 0:
+                    style_cost += 0.5
+        return gap_cost * 10.0 + tr_cost * 1.0 + style_cost
+
+    best_cost = calc_cost(alloc)
+    improved = True
+    iters = 0
+    while improved and iters < 60:
+        improved = False
+        iters += 1
+        # A) Within-plant transfer between two expeditions
+        for p in trailer_plants:
+            exps = allowed[p]
+            for i in range(len(exps)):
+                for j in range(len(exps)):
+                    if i == j:
+                        continue
+                    x1, x2 = exps[i], exps[j]
+                    u1, u2 = alloc[x1][p], alloc[x2][p]
+                    if u1 <= 0:
+                        continue
+                    cands = {1, 2, 3, 5, 10, 15, 20, 30}
+                    for lo, hi in [(0, 0), (54, 64), (108, 128), (162, 192), (216, 256)]:
+                        if u1 > lo:
+                            cands.add(u1 - lo)
+                        if u1 > hi:
+                            cands.add(u1 - hi)
+                        if lo > u2:
+                            cands.add(lo - u2)
+                        if hi > u2:
+                            cands.add(hi - u2)
+                    for d in cands:
+                        if d <= 0 or d > u1:
+                            continue
+                        alloc[x1][p] -= d
+                        alloc[x2][p] += d
+                        c = calc_cost(alloc)
+                        if c < best_cost - 1e-6:
+                            best_cost = c
+                            improved = True
+                            break
+                        else:
+                            alloc[x1][p] += d
+                            alloc[x2][p] -= d
+                    if improved:
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+
+        if improved:
+            continue
+
+        # B) Cross-plant 4-way swap preserving both plant totals and expedition totals
+        plant_pairs = [
+            (p1, p2)
+            for p1, p2 in [("FM6A", "FM6"), ("FM8", "FM6"), ("FM8", "FM7"), ("FM7", "FM6"), ("FM8", "FM6A")]
+            if p1 in trailer_plants and p2 in trailer_plants
+        ]
+        for p1, p2 in plant_pairs:
+            common = [x for x in allowed[p1] if x in allowed[p2]]
+            if len(common) < 2:
+                continue
+            for i in range(len(common)):
+                for j in range(len(common)):
+                    if i == j:
+                        continue
+                    x1, x2 = common[i], common[j]
+                    u1_p1, u2_p2 = alloc[x1][p1], alloc[x2][p2]
+                    if u1_p1 <= 0 or u2_p2 <= 0:
+                        continue
+                    max_d = min(u1_p1, u2_p2)
+                    cands = {1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60}
+                    for lo, hi in [(0, 0), (54, 64), (108, 128), (162, 192), (216, 256)]:
+                        if u1_p1 > lo:
+                            cands.add(u1_p1 - lo)
+                        if u1_p1 > hi:
+                            cands.add(u1_p1 - hi)
+                        if u2_p2 > lo:
+                            cands.add(u2_p2 - lo)
+                        if u2_p2 > hi:
+                            cands.add(u2_p2 - hi)
+                        if lo > alloc[x2][p1]:
+                            cands.add(lo - alloc[x2][p1])
+                        if lo > alloc[x1][p2]:
+                            cands.add(lo - alloc[x1][p2])
+                    for d in sorted(cands):
+                        if d <= 0 or d > max_d:
+                            continue
+                        alloc[x1][p1] -= d
+                        alloc[x2][p1] += d
+                        alloc[x2][p2] -= d
+                        alloc[x1][p2] += d
+                        c = calc_cost(alloc)
+                        if c < best_cost - 1e-6:
+                            best_cost = c
+                            improved = True
+                            break
+                        else:
+                            alloc[x1][p1] += d
+                            alloc[x2][p1] -= d
+                            alloc[x2][p2] += d
+                            alloc[x1][p2] -= d
+                    if improved:
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+
     return alloc
 
 
