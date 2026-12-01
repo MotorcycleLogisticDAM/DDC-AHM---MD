@@ -1411,7 +1411,7 @@
 
 
 
-                              <input type="date" id="add-do-tgl" class="form-control form-control-sm text-center fw-bold" value="2026-11-06" onchange="onChangeAddDoDate()" style="color: #000000;">
+                              <input type="date" id="add-do-tgl" class="form-control form-control-sm text-center fw-bold" value="2026-11-06" onchange="onChangeAddDoDate(false)" style="color: #000000;">
 
 
 
@@ -8126,7 +8126,7 @@ async function initApp() {
 
 
 
-      onChangeAddDoDate();
+      syncAddDoMonthAndBadge();
 
 
 
@@ -8754,7 +8754,7 @@ async function initApp() {
 
 
 
-  onChangeAddDoDate();
+  syncAddDoMonthAndBadge();
 
 
 
@@ -15894,144 +15894,58 @@ function updateAddDoTotalBadge() {
 
 
 
-function onChangeAddDoDate() {
-
-
-
-
-
-  const tgl = document.getElementById("add-do-tgl").value;
-
-
-
-
-
+function syncAddDoMonthAndBadge() {
+  const tglEl = document.getElementById("add-do-tgl");
+  const tgl = tglEl ? tglEl.value : "";
   if (tgl && tgl.length >= 7) {
-
-
-
-
-
     const mNum = parseInt(tgl.substring(5, 7), 10);
-
-
-
-
-
     if (!isNaN(mNum)) {
-
-
-
-
-
-      document.getElementById("add-do-bulan").value = mNum;
-
-
-
-
-
+      const bEl = document.getElementById("add-do-bulan");
+      if (bEl) bEl.value = mNum;
     }
-
-
-
-
-
   }
-
-
-
-
-
-  if (tgl && cachedDoByDate[tgl]) {
-
-
-
-
-
-    const rec = cachedDoByDate[tgl];
-
-
-
-
-
-    PLANTS.forEach(p => {
-
-
-
-
-
-      document.getElementById(`add-do-${p}`).value = rec[p] || 0;
-
-
-
-
-
-    });
-
-
-
-
-
-    if (rec.BULAN) {
-
-
-
-
-
-      document.getElementById("add-do-bulan").value = rec.BULAN;
-
-
-
-
-
-    }
-
-
-
-
-
-  }
-
-
-
-
-
   updateAddDoTotalBadge();
-
-
-
-
-
 }
 
 
+function onChangeAddDoDate(loadCached = false) {
+  const tglEl = document.getElementById("add-do-tgl");
+  const tgl = tglEl ? tglEl.value : "";
 
+  if (tgl && tgl.length >= 7) {
+    const mNum = parseInt(tgl.substring(5, 7), 10);
+    if (!isNaN(mNum)) {
+      document.getElementById("add-do-bulan").value = mNum;
+    }
+  }
 
+  if (loadCached && tgl && cachedDoByDate[tgl]) {
+    const rec = cachedDoByDate[tgl];
+    PLANTS.forEach(p => {
+      const el = document.getElementById(`add-do-${p}`);
+      if (el) el.value = rec[p] || 0;
+    });
+    if (rec.BULAN) {
+      document.getElementById("add-do-bulan").value = rec.BULAN;
+    }
+  } else {
+    // Setiap merubah Tanggal DO (H-1) ke tanggal selanjutnya, reset seluruh angka plant kembali ke 0
+    PLANTS.forEach(p => {
+      const el = document.getElementById(`add-do-${p}`);
+      if (el) el.value = "0";
+    });
+  }
 
-
-
-
-
+  updateAddDoTotalBadge();
+  if (typeof saveAppState === "function") {
+    saveAppState();
+  }
+}
 
 
 function selectDoDateFromTable(tgl) {
-
-
-
-
-
   document.getElementById("add-do-tgl").value = tgl;
-
-
-
-
-
-  onChangeAddDoDate();
-
-
-
-
-
+  onChangeAddDoDate(true);
 }
 
 
