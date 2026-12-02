@@ -9205,125 +9205,41 @@ async function loadSummary() {
 
 
   const tbDist = document.getElementById("tbody-dist-summary");
-
-
-
-
-
   tbDist.innerHTML = "";
 
-
-
-
+  const dt = d.distribution_totals || { DAILY_TARGET: 0, DAILY_ACTUAL: 0, DAILY_ACH_PCT: 0, MTD_TARGET: 0, MTD_ACTUAL: 0, MTD_ACH_PCT: 0 };
+  const totMtdAchVal = Number(dt.MTD_ACH_PCT || 0);
 
   d.distribution_summary.forEach(r => {
-
-
-
-
-
     const dailyAchFmt = r.DAILY_ACH_PCT.toFixed(1).replace(".", ",") + "%";
-
-
-
-
-
     const mtdAchFmt = r.MTD_ACH_PCT.toFixed(1).replace(".", ",") + "%";
 
+    // Rule Daily % ACH: Jika < 100% highlight Merah, jika >= 100% highlight Hijau
+    const dailyBg = r.DAILY_ACH_PCT < 100
+      ? "background-color: #ffd8d8; color: #b71c1c;"
+      : "background-color: #e2f0d9; color: #155724;";
 
-
-
-
-    const dailyBg = r.DAILY_ACH_PCT <= 10 ? "background-color: #ffd8d8; color: #b71c1c;" : "background-color: #e2f0d9; color: #155724;";
-
-
-
-
-
-    const mtdBg = r.MTD_ACH_PCT < 40 ? "background-color: #fce4d6; color: #b71c1c;" : "background-color: #e2f0d9; color: #155724;";
-
-
-
-
-
-
-
-
-
-
+    // Rule MTD % ACH: Jika < Total % ACH highlight Merah, jika > Total % ACH highlight Hijau
+    const mtdRowVal = Number(r.MTD_ACH_PCT.toFixed(1));
+    const mtdTotVal = Number(totMtdAchVal.toFixed(1));
+    const mtdBg = mtdRowVal < mtdTotVal
+      ? "background-color: #ffd8d8; color: #b71c1c;"
+      : (mtdRowVal > mtdTotVal
+          ? "background-color: #e2f0d9; color: #155724;"
+          : (mtdTotVal > 0 ? "background-color: #e2f0d9; color: #155724;" : ""));
 
     tbDist.innerHTML += `<tr>
-
-
-
-
-
       <td class="fw-bold text-dark" style="padding: 6px 10px; border: 1px solid #cbd5e1;">${r.XPDC}</td>
-
-
-
-
-
       <td class="num-col" style="padding: 6px 10px; border: 1px solid #cbd5e1;">${fmtNum(r.DAILY_TARGET)}</td>
-
-
-
-
-
       <td class="num-col" style="padding: 6px 10px; border: 1px solid #cbd5e1;">${fmtNum(r.DAILY_ACTUAL)}</td>
-
-
-
-
-
       <td class="num-col fw-bold" style="padding: 6px 10px; border: 1px solid #cbd5e1; ${dailyBg}">${dailyAchFmt}</td>
-
-
-
-
-
       <td class="num-col" style="padding: 6px 10px; border: 1px solid #cbd5e1;">${fmtNum(r.MTD_TARGET)}</td>
-
-
-
-
-
       <td class="num-col" style="padding: 6px 10px; border: 1px solid #cbd5e1;">${fmtNum(r.MTD_ACTUAL)}</td>
-
-
-
-
-
       <td class="num-col fw-bold" style="padding: 6px 10px; border: 1px solid #cbd5e1; ${mtdBg}">${mtdAchFmt}</td>
-
-
-
-
-
     </tr>`;
-
-
-
-
-
   });
 
-
-
-
-
-  const dt = d.distribution_totals;
-
-
-
-
-
   const totDailyAch = dt.DAILY_ACH_PCT.toFixed(1).replace(".", ",") + "%";
-
-
-
-
-
   const totMtdAch = dt.MTD_ACH_PCT.toFixed(1).replace(".", ",") + "%";
 
 
