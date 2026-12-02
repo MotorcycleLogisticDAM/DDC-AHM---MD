@@ -9378,11 +9378,8 @@ async function loadSummary() {
 
 
 
-    const gapBg = r.GAP < 0 ? "background-color: #ffd8d8; color: #991b1b;" : (r.GAP > 0 ? "background-color: #d4edda; color: #155724;" : "background-color: #ffffff;");
-
-
-
-
+    // Rule GAP Analisa Performance: Jika < 0 Merah, jika 0 hingga + (>= 0) Hijau mengikuti kolom % ACH
+    const gapBg = r.GAP < 0 ? "background-color: #ffd8d8; color: #991b1b;" : "background-color: #d4edda; color: #155724;";
 
     const achBg = r.ACH_PCT < 100 ? "background-color: #ffd8d8; color: #991b1b;" : "background-color: #d4edda; color: #155724;";
 
