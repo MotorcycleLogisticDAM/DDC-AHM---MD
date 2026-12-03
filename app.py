@@ -362,7 +362,11 @@ def api_daily_quota():
                     break
 
         d8_val = do_dict.get("FM8", 0)
-        if had_fm8_recently or d8_val < 54:
+        tot_do_val = sum(int(v) for v in do_dict.values())
+        if d8_val >= 650 and tot_do_val >= 5500:
+            puninar_fm8_eligible = True
+            puninar_fm8_reason = f"Otomatis DO Tinggi: FM8 ({d8_val} u) & Total DO ({tot_do_val} u) besar, PUNINAR aktif proporsional di FM8 sesuai % kuota"
+        elif had_fm8_recently or d8_val < 54:
             puninar_fm8_eligible = False
             if had_fm8_recently:
                 puninar_fm8_reason = f"Otomatis: PUNINAR sudah dapat FM8 pada {last_fm8_date} (< 5 hari), dialihkan ke FM6A/FM6"
