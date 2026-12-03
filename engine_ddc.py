@@ -1311,6 +1311,39 @@ def calculate_and_balance_daily_quota(
     }
 
 
+def _compute_unfilled_before_date(sl_records, do_records, rep_str, fallback_unfilled=0):
+    """Menghitung sisa distribusi (UNFILLED H-1) secara berantai hingga H-1 sebelum rep_str."""
+    do_by_date = {}
+    for r in do_records:
+        d_str = r.get("TANGGAL_STR")
+        if d_str:
+            do_by_date[d_str] = do_by_date.get(d_str, 0) + int(r.get("QTY", 0) or 0)
+
+    if not do_by_date:
+        return int(fallback_unfilled or 0)
+
+    first_do_date = min(do_by_date.keys())
+    if rep_str < first_do_date:
+        return int(fallback_unfilled or 0)
+    if rep_str == first_do_date:
+        return 0
+
+    sl_by_date = {}
+    for r in sl_records:
+        d_str = r.get("TANGGAL_STR")
+        if d_str:
+            sl_by_date[d_str] = sl_by_date.get(d_str, 0) + int(r.get("QTY", 0) or 0)
+
+    running_unfilled = 0
+    prior_dates = sorted(
+        d for d in (set(do_by_date.keys()) | set(sl_by_date.keys()))
+        if first_do_date <= d < rep_str
+    )
+    for d in prior_dates:
+        running_unfilled = max(0, running_unfilled + do_by_date.get(d, 0) - sl_by_date.get(d, 0))
+    return running_unfilled
+
+
 def calculate_summary_and_performance(
     sl_records,
     do_records,
@@ -1319,6 +1352,7 @@ def calculate_summary_and_performance(
     report_date_str="2026-10-31",
     unfilled_h_minus_1=0,
     planned_monthly_target=None,
+    unfilled_mode="auto",
 ):
     """Menghitung Output 3.A (DISTRIBUTION SUMMARY) & 3.B (ANALISA PERFORMANCE)."""
     rep_str = parse_date_str(report_date_str) or "2026-10-31"
@@ -1426,7 +1460,14 @@ def calculate_summary_and_performance(
             round((r["TARGET_UPTO"] / tot_upto_tgt * 100), 2) if tot_upto_tgt > 0 else 0.0
         )
 
-    total_do_box = int(unfilled_h_minus_1) + do_daily_total
+    if str(unfilled_mode).lower() == "manual":
+        effective_unfilled_h1 = max(0, int(unfilled_h_minus_1 or 0))
+    else:
+        effective_unfilled_h1 = _compute_unfilled_before_date(
+            sl_records, do_records, rep_str, fallback_unfilled=unfilled_h_minus_1
+        )
+
+    total_do_box = int(effective_unfilled_h1) + do_daily_total
     unfilled_h = max(0, total_do_box - tot_daily_act)
 
     return {
@@ -1435,11 +1476,12 @@ def calculate_summary_and_performance(
         "year": rep_year,
         "has_planned_target": has_plan,
         "unfilled_box": {
-            "unfilled_h_minus_1": int(unfilled_h_minus_1),
+            "unfilled_h_minus_1": int(effective_unfilled_h1),
             "do_ahm": do_daily_total,
             "total_do": total_do_box,
             "act_dist": tot_daily_act,
             "unfilled_h": unfilled_h,
+            "unfilled_mode": "manual" if str(unfilled_mode).lower() == "manual" else "auto",
         },
         "distribution_summary": dist_rows,
         "distribution_totals": {

@@ -3319,13 +3319,9 @@
 
 
 
-                    <label class="form-label mb-1 fw-bold">Unfilled H-1 (Unit)</label>
+                    <label class="form-label mb-1 fw-bold">Unfilled H-1 (Unit) <span class="badge bg-blue-lt text-primary ms-1" id="badge-unfilled-mode" style="font-size: 0.72rem;">Otomatis H-1</span></label>
 
-
-
-
-
-                    <input type="number" id="sum-unfilled" class="form-control form-control-sm" value="379">
+                    <input type="number" id="sum-unfilled" class="form-control form-control-sm" value="0" oninput="onManualUnfilledInput()">
 
 
 
@@ -7563,6 +7559,26 @@ function formatShortDate(val) {
   return val;
 }
 
+window._manualUnfilledOverride = false;
+window._summaryReqSeq = 0;
+
+function updateUnfilledModeBadge(isManual) {
+  const b = document.getElementById("badge-unfilled-mode");
+  if (!b) return;
+  if (isManual) {
+    b.className = "badge bg-yellow-lt text-dark ms-1";
+    b.textContent = "Manual";
+  } else {
+    b.className = "badge bg-blue-lt text-primary ms-1";
+    b.textContent = "Otomatis H-1";
+  }
+}
+
+function onManualUnfilledInput() {
+  window._manualUnfilledOverride = true;
+  updateUnfilledModeBadge(true);
+}
+
 function syncSummaryDateFromDailyQuota(targetDqDate, reloadSummary = false) {
   let dqDate = targetDqDate;
   if (!dqDate) {
@@ -7572,6 +7588,9 @@ function syncSummaryDateFromDailyQuota(targetDqDate, reloadSummary = false) {
   if (!dqDate) return;
   const h1Date = getHMinus1Date(dqDate);
   if (!h1Date) return;
+
+  window._manualUnfilledOverride = false;
+  updateUnfilledModeBadge(false);
 
   const sumDateEl = document.getElementById("sum-date");
   if (sumDateEl) {
@@ -7605,6 +7624,7 @@ function onSumDateInputChange(val) {
 }
 
 function onOpenDashboardSummaryTab() {
+  window._manualUnfilledOverride = false;
   syncSummaryDateFromDailyQuota();
   loadSummary();
 }
@@ -7760,6 +7780,8 @@ function onHeaderDatepickerChange(val) {
 
 function setSummaryDate(d, syncToKuota = true) {
   if (!d) return;
+  window._manualUnfilledOverride = false;
+  updateUnfilledModeBadge(false);
   const sumDateEl = document.getElementById("sum-date");
   if (sumDateEl) {
     sumDateEl.value = d;
@@ -8259,23 +8281,9 @@ async function initApp() {
 
 
     const inputSumUnfilled = document.getElementById("sum-unfilled");
-
-
-
-
-
-    if (inputSumUnfilled && savedState["sum-unfilled"] !== undefined) {
-
-
-
-
-
-      inputSumUnfilled.value = savedState["sum-unfilled"];
-
-
-
-
-
+    if (inputSumUnfilled) {
+      window._manualUnfilledOverride = false;
+      updateUnfilledModeBadge(false);
     }
 
 
@@ -8917,101 +8925,32 @@ async function initApp() {
 
 
 async function loadSummary() {
-
-
-
-
-
+  const reqSeq = ++window._summaryReqSeq;
   const repDate = document.getElementById("sum-date").value;
-
-
-
-
-
   const cutoff = document.getElementById("sum-cutoff").value;
-
-
-
-
-
-  const unfilled = document.getElementById("sum-unfilled").value;
-
-
-
-
+  const unfilledEl = document.getElementById("sum-unfilled");
+  const unfilled = unfilledEl ? (unfilledEl.value || 0) : 0;
+  const unfilledMode = window._manualUnfilledOverride ? "manual" : "auto";
 
   updateSummaryButtonState();
 
-
-
-
-
-
-
-
-
-
-
   showLoading("Menghitung Summary Performa...", "Sedang menyinkronkan data pengiriman aktual (Daily & MTD) dari Sheet SL DDC.xlsx...");
 
-
-
-
-
   try {
-
-
-
-
-
-    const res = await fetch(`/api/summary?report_date=${repDate}&cutoff_date=${cutoff}&unfilled_h_1=${unfilled}`);
-
-
-
-
-
+    const res = await fetch(`/api/summary?report_date=${repDate}&cutoff_date=${cutoff}&unfilled_h_1=${unfilled}&unfilled_mode=${unfilledMode}`);
     const json = await res.json();
-
-
-
-
-
+    if (reqSeq !== window._summaryReqSeq) return;
     const d = json.data;
 
-
-
-
-
-
-
-
-
-
+    if (unfilledEl && d && d.unfilled_box) {
+      unfilledEl.value = d.unfilled_box.unfilled_h_minus_1;
+      updateUnfilledModeBadge(d.unfilled_box.unfilled_mode === "manual");
+    }
 
   // Update Tanggal Summary Kanan Atas (Format MM/DD/YY)
-
-
-
-
-
   const headerDateEl = document.getElementById("sum-header-date-topright");
-
-
-
-
-
   if (headerDateEl) {
-
-
-
-
-
     headerDateEl.textContent = formatDateMMDDYY(repDate);
-
-
-
-
-
   }
 
 
@@ -20599,7 +20538,7 @@ function collectCurrentAppState() {
 
 
 
-    "sum-date", "sum-cutoff", "sum-unfilled",
+    "sum-date", "sum-cutoff",
 
 
 

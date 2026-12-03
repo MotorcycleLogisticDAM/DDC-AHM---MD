@@ -887,7 +887,13 @@ def api_summary():
     default_rep_date = cal_info.get("do_date_h_minus_1", "2026-11-08")
     report_date = parse_date_str(request.args.get("report_date", default_rep_date)) or default_rep_date
     cutoff_date = request.args.get("cutoff_date", "2026-09-29") or None
-    unfilled_h_1 = int(request.args.get("unfilled_h_1", 379))
+    try:
+        unfilled_h_1 = int(request.args.get("unfilled_h_1") or 0)
+    except ValueError:
+        unfilled_h_1 = 0
+    unfilled_mode = (request.args.get("unfilled_mode") or "auto").strip().lower()
+    if unfilled_mode not in ("auto", "manual"):
+        unfilled_mode = "auto"
 
     rep_year = int(report_date[:4])
     rep_month = int(report_date[5:7])
@@ -913,6 +919,7 @@ def api_summary():
         report_date_str=report_date,
         unfilled_h_minus_1=unfilled_h_1,
         planned_monthly_target=planned_targets,
+        unfilled_mode=unfilled_mode,
     )
     if planned:
         summ["planned_target_info"] = {
