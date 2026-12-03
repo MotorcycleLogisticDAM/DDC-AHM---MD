@@ -10126,155 +10126,45 @@ function autoGenerateTargetFromQuota() {
 
 
   const keys = EXPEDITIONS;
-
-
-
-
-
-  const rawTargets = {};
-
-
-
-
-
-  const floors = {};
-
-
-
-
-
-  let floorSum = 0;
-
-
-
-
-
+  const weights = {};
+  let sumW = 0;
   keys.forEach(k => {
-
-
-
-
-
-    const qPct = (currentQuotaPctMap[k] || 0) / 100.0;
-
-
-
-
-
-    const fVal = qPct * tot;
-
-
-
-
-
-    rawTargets[k] = fVal;
-
-
-
-
-
-    floors[k] = Math.floor(Math.max(0, fVal));
-
-
-
-
-
-    floorSum += floors[k];
-
-
-
-
-
+    const w = Math.max(0, parseFloat(currentQuotaPctMap[k]) || 0);
+    weights[k] = w;
+    sumW += w;
   });
-
-
-
-
-
+  const rawTargets = {};
+  const floors = {};
+  let floorSum = 0;
+  keys.forEach(k => {
+    const qPct = sumW > 0 ? (weights[k] / sumW) : (1.0 / keys.length);
+    const fVal = qPct * tot;
+    rawTargets[k] = fVal;
+    floors[k] = Math.floor(Math.max(0, fVal));
+    floorSum += floors[k];
+  });
   let rem = tot - floorSum;
-
-
-
-
-
   if (rem > 0) {
-
-
-
-
-
     const fracs = [...keys].sort((a, b) => (rawTargets[b] - floors[b]) - (rawTargets[a] - floors[a]));
-
-
-
-
-
-    for (let i = 0; i < Math.min(rem, fracs.length); i++) {
-
-
-
-
-
-      floors[fracs[i]]++;
-
-
-
-
-
+    let i = 0;
+    while (rem > 0 && fracs.length > 0) {
+      floors[fracs[i % fracs.length]]++;
+      rem--;
+      i++;
     }
-
-
-
-
-
   } else if (rem < 0) {
-
-
-
-
-
     const fracs = [...keys].sort((a, b) => (rawTargets[a] - floors[a]) - (rawTargets[b] - floors[b]));
-
-
-
-
-
-    for (const k of fracs) {
-
-
-
-
-
-      while (rem < 0 && floors[k] > 0) {
-
-
-
-
-
-        floors[k]--;
-
-
-
-
-
-        rem++;
-
-
-
-
-
+    while (rem < 0) {
+      let changed = false;
+      for (const k of fracs) {
+        if (rem < 0 && floors[k] > 0) {
+          floors[k]--;
+          rem++;
+          changed = true;
+        }
       }
-
-
-
-
-
+      if (!changed) break;
     }
-
-
-
-
-
   }
 
 
