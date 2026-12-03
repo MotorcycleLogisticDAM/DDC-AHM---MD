@@ -631,7 +631,11 @@ def _polish_trailer_modular_alloc(
         "FM6A": ["LBK", "WSS", "PUNINAR"] if do_clean.get("FM6A", 0) > 64 else ["PUNINAR"],
         "FM8": ["TUNAS MUDA", "RJTM"] if fm8_a_only_mode else (["TUNAS MUDA", "RJTM", "LBK", "WSS"] + (["PUNINAR"] if puninar_fm8_eligible else [])),
         "FM7": ["TUNAS MUDA", "RJTM"],
-        "FM6": list(EXPEDITIONS),
+        "FM6": (
+            ["LBK", "WSS", "PUNINAR"]
+            if (do_clean.get("FM8", 0) >= 650 and not fm8_a_only_mode and alloc["TUNAS MUDA"]["FM6"] == 0 and alloc["RJTM"]["FM6"] == 0)
+            else list(EXPEDITIONS)
+        ),
     }
     trailer_plants = [p for p in ["FM6A", "FM8", "FM7", "FM6"] if do_clean.get(p, 0) > 0]
     if not trailer_plants:
@@ -687,7 +691,7 @@ def _polish_trailer_modular_alloc(
                 if sub_act > 0:
                     for x in b_exps:
                         exp_share = (target_units[x] / sub_tgt) * sub_act
-                        style_cost += abs(a[x][p_b] - exp_share) * 0.25
+                        style_cost += abs(a[x][p_b] - exp_share) * 0.10
             # Pertahankan rasio TM vs RJTM yang konsisten di FM7 & FM8
             a78_tm = a["TUNAS MUDA"]["FM7"] + a["TUNAS MUDA"]["FM8"]
             a78_rj = a["RJTM"]["FM7"] + a["RJTM"]["FM8"]
@@ -696,7 +700,7 @@ def _polish_trailer_modular_alloc(
             for p_a in ["FM7", "FM8"]:
                 pa_tot = a["TUNAS MUDA"][p_a] + a["RJTM"][p_a]
                 if pa_tot > 0:
-                    style_cost += abs(a["TUNAS MUDA"][p_a] - tm_share_a * pa_tot) * 0.25
+                    style_cost += abs(a["TUNAS MUDA"][p_a] - tm_share_a * pa_tot) * 0.10
         elif not fm8_a_only_mode:
             for x in ["TUNAS MUDA", "RJTM"]:
                 if a[x]["FM6"] > 64:
