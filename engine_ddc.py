@@ -437,10 +437,32 @@ def solve_perfect_target_daily_quota(
 
                         alloc_b_8 = rem_d8 - alloc_a_8
 
+                        # Jika PUNINAR tidak masuk FM8 (non-eligible), hindari total Group B jatuh ke deadzone kecil (257..269 atau 321..323)
+                        # dengan menggeser +-2..4 unit ke/dari alloc_a_8 bila masih dalam kapasitas wajar Group A.
+                        if (not puninar_fm8_eligible or pun_u == 0) and alloc_b_8 in (257, 258, 259, 321, 322, 323):
+                            shift_up = alloc_b_8 - (256 if alloc_b_8 < 270 else 320)
+                            shift_dn = (270 if alloc_b_8 < 270 else 324) - alloc_b_8
+                            if shift_dn <= shift_up and shift_dn <= 4 and alloc_a_8 >= shift_dn:
+                                alloc_a_8 -= shift_dn
+                                alloc_b_8 += shift_dn
+                            elif shift_up <= 4 and alloc_a_8 + shift_up <= rem_d8:
+                                alloc_a_8 += shift_up
+                                alloc_b_8 -= shift_up
+                            elif shift_dn <= 4 and alloc_a_8 >= shift_dn:
+                                alloc_a_8 -= shift_dn
+                                alloc_b_8 += shift_dn
+
                         if alloc_a_8 > 0:
                             w_tm = max(0, rem_target["TUNAS MUDA"])
                             w_rj = max(0, rem_target["RJTM"])
-                            if 220 <= alloc_a_8 <= 260 and w_tm >= 122 and w_rj >= 110:
+                            if w_rj < 108 and w_tm >= alloc_a_8:
+                                # Jika sisa RJTM tidak cukup untuk 2 rit di FM7+FM8, biarkan FM8 Group A diserap TM (0 RJTM di FM8)
+                                tm_8 = alloc_a_8
+                                rj_8 = 0
+                            elif w_tm < 108 and w_rj >= alloc_a_8:
+                                rj_8 = alloc_a_8
+                                tm_8 = 0
+                            elif 220 <= alloc_a_8 <= 260 and w_tm >= 122 and w_rj >= 110:
                                 rj_8 = min(w_rj, max(110, min(alloc_a_8 // 2, 120)))
                                 tm_8 = alloc_a_8 - rj_8
                             elif 162 <= alloc_a_8 <= 192 and w_tm >= 54 and w_rj >= 54:
@@ -486,6 +508,14 @@ def solve_perfect_target_daily_quota(
                                 elif lbk_8 < 108:
                                     wss_8 -= (108 - lbk_8)
                                     lbk_8 = 108
+                            elif 270 <= alloc_b_8 <= 320 and w_lbk >= 108 and w_wss >= 162:
+                                # 5 rit Group B (LBK + WSS): LBK 2 rit (108-128), WSS 3 rit (162-192)
+                                lbk_8 = min(128, max(108, alloc_b_8 - 192))
+                                wss_8 = alloc_b_8 - lbk_8
+                            elif 324 <= alloc_b_8 <= 384 and w_lbk >= 162 and w_wss >= 162:
+                                # 6 rit Group B (LBK + WSS): masing-masing 3 rit (162-192)
+                                wss_8 = min(192, max(162, int(round((w_wss / (w_lbk + w_wss)) * alloc_b_8)))) if (w_lbk + w_wss > 0) else (alloc_b_8 - alloc_b_8 // 2)
+                                lbk_8 = alloc_b_8 - wss_8
                             elif w_lbk + w_wss > 0:
                                 b_split = _round_preserving_sum(
                                     {"LBK": (w_lbk / (w_lbk + w_wss)) * alloc_b_8, "WSS": (w_wss / (w_lbk + w_wss)) * alloc_b_8},
@@ -581,9 +611,14 @@ def solve_perfect_target_daily_quota(
         rem_target["RJTM"] -= rj_fm7
         rem_target["TUNAS MUDA"] -= tm_fm7
 
-    # 8. FM6 Porsi TM & RJTM: ambil tepat sisa kebutuhan target TM & RJTM
-    tm_fm6 = min(d_6, max(0, rem_target["TUNAS MUDA"]))
-    rj_fm6 = min(max(0, d_6 - tm_fm6), max(0, rem_target["RJTM"]))
+    # 8. FM6 Porsi TM & RJTM: ambil tepat sisa kebutuhan target TM & RJTM (kecuali sisa mikro <= 4 u agar FM6 tetap bersih untuk Group B)
+    rem_a_for_6 = max(0, rem_target["TUNAS MUDA"]) + max(0, rem_target["RJTM"])
+    if (not fm8_a_only_mode) and rem_a_for_6 <= 4:
+        tm_fm6 = 0
+        rj_fm6 = 0
+    else:
+        tm_fm6 = min(d_6, max(0, rem_target["TUNAS MUDA"]))
+        rj_fm6 = min(max(0, d_6 - tm_fm6), max(0, rem_target["RJTM"]))
 
     alloc["RJTM"]["FM6"] = rj_fm6
     alloc["TUNAS MUDA"]["FM6"] = tm_fm6
@@ -648,7 +683,7 @@ def _trailer_deadzone_penalty(u, allow_engkel=False):
         dist = min(abs(u - lo), abs(u - hi))
         if dist < min_dist:
             min_dist = dist
-    return float(min_dist * min_dist) + (50.0 if 1 <= u < 44 else 0.0)
+    return 150.0 + float(min_dist * min_dist) + (50.0 if 1 <= u < 44 else 0.0)
 
 
 def _polish_trailer_modular_alloc(
@@ -737,13 +772,6 @@ def _polish_trailer_modular_alloc(
             for x in ["TUNAS MUDA", "RJTM"]:
                 if a[x]["FM6"] > 64:
                     style_cost += 15.0 + (a[x]["FM6"] - 64) * 0.2
-            # Jaga proporsi Group B di FM6A agar tidak berat sebelah saat salah satu sel bergeser
-            d6a_val = do_clean.get("FM6A", 0)
-            if d6a_val >= 300:
-                gb_all = ["LBK", "WSS", "PUNINAR"]
-                gb_sub = max(1, sum(target_units[x] for x in gb_all))
-                for x in gb_all:
-                    style_cost += abs(a[x]["FM6A"] - (target_units[x] / gb_sub) * d6a_val) * 0.08
             if do_clean.get("FM8", 0) >= 480 and a["LBK"]["FM8"] > 0 and a["WSS"]["FM8"] > 0:
                 style_cost += abs(a["LBK"]["FM8"] - a["WSS"]["FM8"]) * 0.05
         else:
@@ -753,6 +781,13 @@ def _polish_trailer_modular_alloc(
                 if a[x]["FM6"] > a[x]["FM7"]:
                     style_cost += 50.0
             style_cost += abs(a["TUNAS MUDA"]["FM6"] - a["RJTM"]["FM6"]) * 0.5
+
+        if (not high_fm8_mode) and do_clean.get("FM6A", 0) >= 300:
+            d6a_val = do_clean.get("FM6A", 0)
+            gb_all = ["LBK", "WSS", "PUNINAR"]
+            gb_sub = max(1, sum(target_units[x] for x in gb_all))
+            for x in gb_all:
+                style_cost += abs(a[x]["FM6A"] - (target_units[x] / gb_sub) * d6a_val) * 0.08
 
         for x in EXPEDITIONS:
             for p in ["FM6", "FM6A", "FM7", "FM8"]:

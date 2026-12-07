@@ -300,13 +300,6 @@ def api_daily_quota():
     do_records = db.get_do_data()
 
     do_dates = sorted(list({r["TANGGAL_STR"] for r in do_records}))
-    if rolling_winner == "AUTO":
-        if tanggal in do_dates:
-            idx = do_dates.index(tanggal)
-            rolling_winner = "TUNAS MUDA" if (idx % 2 == 0) else "RJTM"
-        else:
-            rolling_winner = "TUNAS MUDA"
-
     if custom_do:
         do_dict = {p: int(custom_do.get(p, 0)) for p in PLANTS}
     else:
@@ -329,6 +322,23 @@ def api_daily_quota():
                 x: float(target_bulanan_plan["TARGETS"].get(x, 0)) / tot_tb
                 for x in EXPEDITIONS
             }
+
+    if rolling_winner == "AUTO":
+        if tanggal in do_dates:
+            idx = do_dates.index(tanggal)
+            rolling_winner = "TUNAS MUDA" if (idx % 2 == 0) else "RJTM"
+        else:
+            rolling_winner = "TUNAS MUDA"
+        # Hindari deadzone (<108 u) di FM7+FM8 jika DO FM1+FM2 besar jatuh ke RJTM
+        if rolling_winner == "RJTM":
+            eff_pct_check = target_pct_dict or {x: float(mq["pct_matrix"][x]["TARGET_PCT"]) for x in EXPEDITIONS}
+            tot_do_chk = sum(do_dict.values())
+            rj_tgt_est = eff_pct_check.get("RJTM", 0.25) * tot_do_chk
+            rem_rj_if_win = rj_tgt_est - (do_dict.get("FM1", 0) + do_dict.get("FM2", 0) + do_dict.get("FM9", 0) * 0.5)
+            tm_tgt_est = eff_pct_check.get("TUNAS MUDA", 0.30) * tot_do_chk
+            rem_tm_if_lose = tm_tgt_est - (do_dict.get("FM9", 0) * 0.5)
+            if 65 <= rem_rj_if_win < 108 or (rem_rj_if_win < 108 and rem_tm_if_lose >= 162):
+                rolling_winner = "TUNAS MUDA"
 
     # Evaluasi Aturan FM8 PUNINAR (Minimal 1x per minggu 54-64 u, hari lain dialihkan ke FM6A/FM6)
     puninar_fm8_param = str(payload.get("puninar_fm8", "auto")).lower()
