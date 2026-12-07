@@ -301,9 +301,15 @@ def solve_perfect_target_daily_quota(
         if d_6a <= 64 and rem_target["PUNINAR"] >= d_6a:
             alloc["PUNINAR"]["FM6A"] = d_6a
             rem_target["PUNINAR"] -= d_6a
-        elif 300 <= d_6a <= 390 and rem_target["LBK"] >= 110 and rem_target["WSS"] >= 110 and rem_target["PUNINAR"] >= 110:
-            # Standar Modular 6-7 Rit Trailer Group B:
-            pun_6a = 110 if d_6a <= 360 else min(165, rem_target["PUNINAR"])
+        elif 300 <= d_6a <= 420 and rem_target["LBK"] >= 110 and rem_target["WSS"] >= 110 and rem_target["PUNINAR"] >= 110:
+            # Standar Modular 6 Rit (<=384 u) atau 7 Rit (>384 u) Trailer Group B:
+            if d_6a <= 360:
+                pun_6a = 110
+            elif d_6a <= 384:
+                # 6 rit genap (2 rit per ekspedisi, maks 128 per ekspedisi): jaga LBK & WSS <= 128
+                pun_6a = max(110, min(128, max(d_6a - 256, int(round((d_6a / 3.0) / 2.0) * 2))))
+            else:
+                pun_6a = min(165, rem_target["PUNINAR"])
             rem_6a = d_6a - pun_6a
             lbk_6a = 120 if d_6a == 348 else int(round((rem_6a * 0.5) / 2.0) * 2)
             wss_6a = rem_6a - lbk_6a
@@ -437,6 +443,14 @@ def solve_perfect_target_daily_quota(
                             if 220 <= alloc_a_8 <= 260 and w_tm >= 122 and w_rj >= 110:
                                 rj_8 = min(w_rj, max(110, min(alloc_a_8 // 2, 120)))
                                 tm_8 = alloc_a_8 - rj_8
+                            elif 162 <= alloc_a_8 <= 192 and w_tm >= 54 and w_rj >= 54:
+                                # Blok 3 rit trailer Group A di FM8: pisah 1 rit (54-64) vs 2 rit (108-128) agar bebas deadzone
+                                if w_rj >= w_tm:
+                                    rj_8 = min(128, max(108, alloc_a_8 - min(64, max(54, alloc_a_8 // 3))))
+                                    tm_8 = alloc_a_8 - rj_8
+                                else:
+                                    tm_8 = min(128, max(108, alloc_a_8 - min(64, max(54, alloc_a_8 // 3))))
+                                    rj_8 = alloc_a_8 - tm_8
                             elif w_tm + w_rj > 0:
                                 a_split = _round_preserving_sum(
                                     {"TUNAS MUDA": (w_tm / (w_tm + w_rj)) * alloc_a_8, "RJTM": (w_rj / (w_tm + w_rj)) * alloc_a_8},
@@ -451,10 +465,28 @@ def solve_perfect_target_daily_quota(
                             rem_target["TUNAS MUDA"] -= tm_8
                             rem_target["RJTM"] -= rj_8
 
+                        # Fleksibilitas 1 rit PUNINAR FM8 (54..64 u): jika tambahan <=10u membuat sisa LBK+WSS pas <=256 (4 rit x 64)
+                        if puninar_fm8_eligible and pun_u == 54 and 257 <= alloc_b_8 <= 266 and rem_target["PUNINAR"] >= (alloc_b_8 - 256):
+                            extra_p = min(10, alloc_b_8 - 256, rem_target["PUNINAR"])
+                            if extra_p > 0:
+                                alloc["PUNINAR"]["FM8"] += extra_p
+                                rem_target["PUNINAR"] -= extra_p
+                                alloc_b_8 -= extra_p
+
                         if alloc_b_8 > 0:
                             w_lbk = max(0, rem_target["LBK"])
                             w_wss = max(0, rem_target["WSS"])
-                            if w_lbk + w_wss > 0:
+                            if 216 <= alloc_b_8 <= 256 and w_lbk >= 108 and w_wss >= 108:
+                                # 4 rit Group B (LBK + WSS): masing-masing tepat 2 rit (108-128 u) bebas deadzone
+                                wss_8 = min(128, max(108, int(round((w_wss / (w_lbk + w_wss)) * alloc_b_8)))) if (w_lbk + w_wss > 0) else (alloc_b_8 - alloc_b_8 // 2)
+                                lbk_8 = alloc_b_8 - wss_8
+                                if lbk_8 > 128:
+                                    wss_8 += (lbk_8 - 128)
+                                    lbk_8 = 128
+                                elif lbk_8 < 108:
+                                    wss_8 -= (108 - lbk_8)
+                                    lbk_8 = 108
+                            elif w_lbk + w_wss > 0:
                                 b_split = _round_preserving_sum(
                                     {"LBK": (w_lbk / (w_lbk + w_wss)) * alloc_b_8, "WSS": (w_wss / (w_lbk + w_wss)) * alloc_b_8},
                                     alloc_b_8,
@@ -633,7 +665,7 @@ def _polish_trailer_modular_alloc(
         "FM7": ["TUNAS MUDA", "RJTM"],
         "FM6": (
             ["LBK", "WSS", "PUNINAR"]
-            if (do_clean.get("FM8", 0) >= 650 and not fm8_a_only_mode and alloc["TUNAS MUDA"]["FM6"] == 0 and alloc["RJTM"]["FM6"] == 0)
+            if (not fm8_a_only_mode and alloc["TUNAS MUDA"]["FM6"] == 0 and alloc["RJTM"]["FM6"] == 0)
             else list(EXPEDITIONS)
         ),
     }
@@ -705,6 +737,15 @@ def _polish_trailer_modular_alloc(
             for x in ["TUNAS MUDA", "RJTM"]:
                 if a[x]["FM6"] > 64:
                     style_cost += 15.0 + (a[x]["FM6"] - 64) * 0.2
+            # Jaga proporsi Group B di FM6A agar tidak berat sebelah saat salah satu sel bergeser
+            d6a_val = do_clean.get("FM6A", 0)
+            if d6a_val >= 300:
+                gb_all = ["LBK", "WSS", "PUNINAR"]
+                gb_sub = max(1, sum(target_units[x] for x in gb_all))
+                for x in gb_all:
+                    style_cost += abs(a[x]["FM6A"] - (target_units[x] / gb_sub) * d6a_val) * 0.08
+            if do_clean.get("FM8", 0) >= 480 and a["LBK"]["FM8"] > 0 and a["WSS"]["FM8"] > 0:
+                style_cost += abs(a["LBK"]["FM8"] - a["WSS"]["FM8"]) * 0.05
         else:
             # Saat DO FM8 & FM9 turun: maksimalkan TM & RJTM di FM6 dalam kapasitas min-max trailer
             # sambil menjaga FM7 tetap menjadi porsi utama (>= FM6) dan TM/RJTM di FM6 seimbang
