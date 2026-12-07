@@ -437,15 +437,25 @@ def solve_perfect_target_daily_quota(
 
                         alloc_b_8 = rem_d8 - alloc_a_8
 
-                        # Jika PUNINAR tidak masuk FM8 (non-eligible), hindari total Group B jatuh ke deadzone kecil (257..269 atau 321..323)
-                        # dengan menggeser +-2..4 unit ke/dari alloc_a_8 bila masih dalam kapasitas wajar Group A.
-                        if (not puninar_fm8_eligible or pun_u == 0) and alloc_b_8 in (257, 258, 259, 321, 322, 323):
+                        # Jika PUNINAR tidak masuk FM8 (atau dengan PUNINAR total Group B jatuh di 321..323):
+                        # sesuaikan +-2..4 unit ke/dari alloc_a_8 agar LBK+WSS(+PUN) tepat masuk band trailer valid (320 atau 324)
+                        if puninar_fm8_eligible and pun_u == 54 and 257 <= alloc_b_8 <= 269:
+                            tot_gb8 = alloc_b_8 + pun_u
+                            if 321 <= tot_gb8 <= 323 and (tot_gb8 - 320) <= 4 and alloc_a_8 + (tot_gb8 - 320) <= rem_d8:
+                                extra_a = tot_gb8 - 320
+                                alloc_a_8 += extra_a
+                                alloc_b_8 -= extra_a
+                            extra_p = min(10, max(0, alloc_b_8 - 256), max(0, rem_target["PUNINAR"]))
+                            if extra_p > 0:
+                                alloc["PUNINAR"]["FM8"] += extra_p
+                                rem_target["PUNINAR"] -= extra_p
+                                pun_u += extra_p
+                                alloc_b_8 -= extra_p
+                        elif (not puninar_fm8_eligible or pun_u == 0) and alloc_b_8 in (257, 258, 259, 321, 322, 323):
                             shift_up = alloc_b_8 - (256 if alloc_b_8 < 270 else 320)
                             shift_dn = (270 if alloc_b_8 < 270 else 324) - alloc_b_8
-                            if shift_dn <= shift_up and shift_dn <= 4 and alloc_a_8 >= shift_dn:
-                                alloc_a_8 -= shift_dn
-                                alloc_b_8 += shift_dn
-                            elif shift_up <= 4 and alloc_a_8 + shift_up <= rem_d8:
+                            # Utamakan shift_up agar +shift terbagi rata +-1u antar ekspedisi tanpa menumpuk diff=2
+                            if shift_up <= 4 and alloc_a_8 + shift_up <= rem_d8:
                                 alloc_a_8 += shift_up
                                 alloc_b_8 -= shift_up
                             elif shift_dn <= 4 and alloc_a_8 >= shift_dn:
@@ -486,14 +496,6 @@ def solve_perfect_target_daily_quota(
                             alloc["RJTM"]["FM8"] = rj_8
                             rem_target["TUNAS MUDA"] -= tm_8
                             rem_target["RJTM"] -= rj_8
-
-                        # Fleksibilitas 1 rit PUNINAR FM8 (54..64 u): jika tambahan <=10u membuat sisa LBK+WSS pas <=256 (4 rit x 64)
-                        if puninar_fm8_eligible and pun_u == 54 and 257 <= alloc_b_8 <= 266 and rem_target["PUNINAR"] >= (alloc_b_8 - 256):
-                            extra_p = min(10, alloc_b_8 - 256, rem_target["PUNINAR"])
-                            if extra_p > 0:
-                                alloc["PUNINAR"]["FM8"] += extra_p
-                                rem_target["PUNINAR"] -= extra_p
-                                alloc_b_8 -= extra_p
 
                         if alloc_b_8 > 0:
                             w_lbk = max(0, rem_target["LBK"])
