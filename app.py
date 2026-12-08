@@ -340,10 +340,14 @@ def api_daily_quota():
             if 65 <= rem_rj_if_win < 108 or (rem_rj_if_win < 108 and rem_tm_if_lose >= 162):
                 rolling_winner = "TUNAS MUDA"
 
-    # Rule khusus FM8 PUNINAR dihilangkan: PUNINAR selalu aktif proporsional di FM8 (kecuali saat DO FM8 & FM9 turun bersama Group B)
-    puninar_fm8_eligible = True
-    puninar_fm8_reason = ""
-    puninar_fm8_param = "removed"
+    # Rule FM8 PUNINAR dihilangkan: PUNINAR bebas mengikuti pembagian proporsional Group B di FM8 bersama LBK & WSS
+    puninar_fm8_param = str(payload.get("puninar_fm8", "auto")).lower()
+    if puninar_fm8_param == "no":
+        puninar_fm8_eligible = False
+        puninar_fm8_reason = "Manual: PUNINAR di FM8 dialihkan ke FM6A/FM6"
+    else:
+        puninar_fm8_eligible = True
+        puninar_fm8_reason = "Aktif: PUNINAR bebas mengikuti proporsi Group B di FM8 bersama LBK & WSS (Rule 5 hari FM8 PUNINAR dihapus)"
 
     saved_all = db.get_saved_daily_allocations()
     clean_tgl = str(tanggal)[:10]

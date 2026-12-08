@@ -207,7 +207,7 @@ def solve_perfect_target_daily_quota(
     total_do,
     target_pct,
     rolling_winner="TUNAS MUDA",
-    puninar_fm8_eligible=False,
+    puninar_fm8_eligible=True,
     prior_mtd_actual=None,
 ):
     """
@@ -331,10 +331,9 @@ def solve_perfect_target_daily_quota(
                 rem_target[x] -= alloc_6a[x]
 
     # 6. FM8 (Dawuan):
-    # - Jika DO FM8 & FM9 Turun (kebutuhan sisa TM + RJTM setelah FM7 >= d_8):
+    # - Jika DO FM8 & FM9 Turun (kebutuhan sisa TM + RJTM setelah FM7 >= d_8 - 54):
     #   Ekspedisi LBK, WSS, PUNINAR TIDAK dipaksakan masuk ke FM8 (0 di FM8); FM8 100% ke TM & RJTM!
-    # - Selain itu: TM & RJTM mengambil sisa kebutuhan setelah FM7 (mendukung 1 Engkel = 44 u untuk TM bila sisa pas ~44 u),
-    #   dan seluruh sisa FM8 dibagi proporsional ke Group B (LBK, WSS, PUNINAR) tanpa pembatasan khusus PUNINAR FM8.
+    # - Jika DO FM9 Normal/Tinggi: PUNINAR 1 rit (jika eligible) & Group B ikut menyerap FM8 tanpa melampaui budget FM7.
     d_6 = do_clean.get("FM6", 0)
     d_7 = do_clean.get("FM7", 0)
     d_8 = do_clean.get("FM8", 0)
@@ -360,48 +359,82 @@ def solve_perfect_target_daily_quota(
             rem_target["TUNAS MUDA"] -= alloc_8a["TUNAS MUDA"]
             rem_target["RJTM"] -= alloc_8a["RJTM"]
         else:
-            b8_exps = ["LBK", "WSS", "PUNINAR"]
-            max_tm_rj_8 = max(0, rem_tm_before_8 + rem_rj_before_8 - d_7)
-            max_gb_all_8 = sum(max(0, rem_target[x]) for x in b8_exps)
+            max_tm_rj_8 = max(0, max(0, rem_target["TUNAS MUDA"]) + max(0, rem_target["RJTM"]) - d_7)
+            max_lbk_wss_8 = max(0, rem_target["LBK"]) + max(0, rem_target["WSS"])
+            max_gb_all_8 = max_lbk_wss_8 + (max(0, rem_target["PUNINAR"]) if puninar_fm8_eligible else 0)
+            est_a_8 = min(d_8, max_tm_rj_8) if d_8 >= 650 else 0
+            high_fm8_prop_mode = (d_8 >= 650 and (d_8 - est_a_8) >= 350 and max_gb_all_8 >= 350)
 
-            if d_8 > 270:
+            if high_fm8_prop_mode:
+                # Mode DO Tinggi: TM & RJTM mengambil sisa kebutuhan FM7+FM8 secara proporsional % tanpa batas artifisial 120u,
+                # dan sisa FM8 untuk Group B (LBK, WSS, PUNINAR) dibagi proporsional % kuota agar tiap plant seragam mengikuti % ekspedisi.
+                alloc_a_8 = min(d_8, max(0, d_8 - max_gb_all_8, min(est_a_8, max(est_a_8, int(round(d_8 * 0.50)) if est_a_8 >= int(round(d_8 * 0.50)) else est_a_8))))
+                alloc_b_8 = d_8 - alloc_a_8
+
+                if alloc_a_8 > 0:
+                    w_tm = max(0, rem_target["TUNAS MUDA"])
+                    w_rj = max(0, rem_target["RJTM"])
+                    if w_tm + w_rj > 0:
+                        a_split = _round_preserving_sum(
+                            {"TUNAS MUDA": (w_tm / (w_tm + w_rj)) * alloc_a_8, "RJTM": (w_rj / (w_tm + w_rj)) * alloc_a_8},
+                            alloc_a_8,
+                        )
+                    else:
+                        a_split = _round_preserving_sum({"TUNAS MUDA": 0.5 * alloc_a_8, "RJTM": 0.5 * alloc_a_8}, alloc_a_8)
+                    alloc["TUNAS MUDA"]["FM8"] = a_split["TUNAS MUDA"]
+                    alloc["RJTM"]["FM8"] = a_split["RJTM"]
+                    rem_target["TUNAS MUDA"] -= a_split["TUNAS MUDA"]
+                    rem_target["RJTM"] -= a_split["RJTM"]
+
+                if alloc_b_8 > 0:
+                    b8_exps = ["LBK", "WSS", "PUNINAR"] if puninar_fm8_eligible else ["LBK", "WSS"]
+                    w_b8 = {x: max(0, rem_target[x]) for x in b8_exps}
+                    tot_b8 = sum(w_b8.values())
+                    if tot_b8 > 0:
+                        b_split = _round_preserving_sum({x: (w_b8[x] / tot_b8) * alloc_b_8 for x in b8_exps}, alloc_b_8)
+                    else:
+                        tot_tb8 = sum(target_pct[x] for x in b8_exps)
+                        b_split = _round_preserving_sum({x: (target_pct[x] / tot_tb8) * alloc_b_8 for x in b8_exps}, alloc_b_8)
+                    for x in b8_exps:
+                        alloc[x]["FM8"] = b_split[x]
+                        rem_target[x] -= b_split[x]
+            elif d_8 > 270:
+                # Rule FM8 PUNINAR dihapus: PUNINAR bebas mengikuti proporsi Group B di FM8 bersama LBK & WSS
                 ideal_a = min(d_8, max_tm_rj_8)
                 if ideal_a + max_gb_all_8 < d_8:
                     alloc_a_8 = min(d_8, max(0, d_8 - max_gb_all_8))
-                elif d_8 >= 650:
-                    alloc_a_8 = ideal_a
                 else:
                     desired_a = int(round(d_8 * 0.50))
                     min_a_needed = max(0, d_8 - max_gb_all_8)
                     alloc_a_8 = max(min_a_needed, min(ideal_a, desired_a))
 
-                # Snap porsi Group A kecil (35..53 u) ke 1 Engkel TM (44 u) jika Group B siap menyerap sisa
-                if 30 <= alloc_a_8 <= 53 and rem_tm_before_8 >= 44 and d_8 - 44 <= max_gb_all_8 + 10:
+                # Jika kebutuhan sisa Group A di FM8 sekitar 1 Engkel (30..52 u), kunci ke 44 u (1 Engkel TM)
+                if 30 <= alloc_a_8 <= 52 and max(0, rem_target["TUNAS MUDA"]) >= 40 and (d_8 - 44) <= max_gb_all_8:
                     alloc_a_8 = 44
 
                 alloc_b_8 = d_8 - alloc_a_8
 
-                # Jika total Group B FM8 jatuh di celah antar kapasitas rit (257..259 u atau 321..323 u),
-                # geser <= 4 u ke Group A agar seluruh sel Group B pas ke rentang 54-64 u/rit tanpa menumpuk diff=2
-                if alloc_b_8 in (257, 258, 259, 321, 322, 323):
+                # Jika PUNINAR tidak di FM8 dan alloc_b_8 jatuh di deadzone sempit (257..259 atau 321..323), geser ke batas band valid
+                if (not puninar_fm8_eligible) and alloc_b_8 in (257, 258, 259, 321, 322, 323):
                     shift_up = alloc_b_8 - (256 if alloc_b_8 < 270 else 320)
+                    shift_dn = (270 if alloc_b_8 < 270 else 324) - alloc_b_8
                     if shift_up <= 4 and alloc_a_8 + shift_up <= d_8:
                         alloc_a_8 += shift_up
                         alloc_b_8 -= shift_up
+                    elif shift_dn <= 4 and alloc_a_8 >= shift_dn:
+                        alloc_a_8 -= shift_dn
+                        alloc_b_8 += shift_dn
 
                 if alloc_a_8 > 0:
-                    w_tm = rem_tm_before_8
-                    w_rj = rem_rj_before_8
-                    if alloc_a_8 in (44, 88) and w_tm >= alloc_a_8 and (w_rj <= d_7 or w_rj < 54):
-                        tm_8 = alloc_a_8
-                        rj_8 = 0
+                    w_tm = max(0, rem_target["TUNAS MUDA"])
+                    w_rj = max(0, rem_target["RJTM"])
+                    if alloc_a_8 == 44:
+                        tm_8, rj_8 = 44, 0
                     elif w_rj < 108 and w_tm >= alloc_a_8:
-                        tm_8 = alloc_a_8
-                        rj_8 = 0
+                        tm_8, rj_8 = alloc_a_8, 0
                     elif w_tm < 108 and w_rj >= alloc_a_8:
-                        rj_8 = alloc_a_8
-                        tm_8 = 0
-                    elif 220 <= alloc_a_8 <= 260 and w_tm >= 122 and w_rj >= 110 and d_8 < 650:
+                        rj_8, tm_8 = alloc_a_8, 0
+                    elif 220 <= alloc_a_8 <= 260 and w_tm >= 122 and w_rj >= 110:
                         rj_8 = min(w_rj, max(110, min(alloc_a_8 // 2, 120)))
                         tm_8 = alloc_a_8 - rj_8
                     elif 162 <= alloc_a_8 <= 192 and w_tm >= 54 and w_rj >= 54:
@@ -426,6 +459,12 @@ def solve_perfect_target_daily_quota(
                     rem_target["RJTM"] -= rj_8
 
                 if alloc_b_8 > 0:
+                    if puninar_fm8_eligible and alloc_b_8 >= 162:
+                        b8_exps = ["LBK", "WSS", "PUNINAR"]
+                    elif puninar_fm8_eligible and alloc_b_8 >= 54 and rem_target["PUNINAR"] >= 54:
+                        b8_exps = ["LBK", "WSS", "PUNINAR"]
+                    else:
+                        b8_exps = ["LBK", "WSS"]
                     w_b8 = {x: max(0, rem_target[x]) for x in b8_exps}
                     tot_b8 = sum(w_b8.values())
                     if tot_b8 > 0:
@@ -440,17 +479,17 @@ def solve_perfect_target_daily_quota(
                 tm_engkel = min(d_8, (d_8 // 44) * 44)
                 if tm_engkel == 0 and d_8 >= 44:
                     tm_engkel = 44
-                tm_engkel = min(tm_engkel, rem_tm_before_8, max_tm_rj_8)
-                rem_d8 = d_8
+                tm_engkel = min(tm_engkel, max(0, rem_target["TUNAS MUDA"]), max_tm_rj_8)
                 if tm_engkel > 0:
                     alloc["TUNAS MUDA"]["FM8"] += tm_engkel
                     rem_target["TUNAS MUDA"] -= tm_engkel
-                    rem_d8 -= tm_engkel
-                    max_tm_rj_8 = max(0, max_tm_rj_8 - tm_engkel)
+                rem_d8 = d_8 - alloc["TUNAS MUDA"]["FM8"]
+                max_tm_rj_8 = max(0, max_tm_rj_8 - alloc["TUNAS MUDA"]["FM8"])
 
                 if rem_d8 > 0:
                     alloc_a_rem = min(rem_d8, max_tm_rj_8)
-                    w_b = sum(max(0, rem_target[x]) for x in b8_exps)
+                    gb_exps = ["LBK", "WSS", "PUNINAR"] if puninar_fm8_eligible else ["LBK", "WSS"]
+                    w_b = sum(max(0, rem_target[x]) for x in gb_exps)
                     w_a_sum = max(0, rem_target["TUNAS MUDA"]) + max(0, rem_target["RJTM"])
                     if w_b >= (rem_d8 - alloc_a_rem) and (w_a_sum + w_b > 0):
                         ideal_a2 = min(alloc_a_rem, int(round(rem_d8 * (w_a_sum / (w_a_sum + w_b)))))
@@ -466,10 +505,10 @@ def solve_perfect_target_daily_quota(
                                 rem_target[x] -= a2_s[x]
                         if ideal_b2 > 0:
                             b2_s = _round_preserving_sum(
-                                {x: (max(0, rem_target[x]) / w_b) * ideal_b2 for x in b8_exps},
-                                ideal_b2,
+                                {x: (max(0, rem_target[x]) / w_b) * ideal_b2 for x in gb_exps} if w_b > 0 else {x: ideal_b2 / len(gb_exps) for x in gb_exps},
+                                ideal_b2
                             )
-                            for x in b8_exps:
+                            for x in gb_exps:
                                 alloc[x]["FM8"] += b2_s[x]
                                 rem_target[x] -= b2_s[x]
                     else:
@@ -590,7 +629,7 @@ def _trailer_deadzone_penalty(u, allow_engkel=False):
         dist = min(abs(u - lo), abs(u - hi))
         if dist < min_dist:
             min_dist = dist
-    return 150.0 + float(min_dist * min_dist) + (50.0 if 1 <= u < 44 else 0.0)
+    return 600.0 + float(min_dist * min_dist) + (50.0 if 1 <= u < 44 else 0.0)
 
 
 def _polish_trailer_modular_alloc(
@@ -603,7 +642,7 @@ def _polish_trailer_modular_alloc(
     """
     allowed = {
         "FM6A": ["LBK", "WSS", "PUNINAR"] if do_clean.get("FM6A", 0) > 64 else ["PUNINAR"],
-        "FM8": ["TUNAS MUDA", "RJTM"] if fm8_a_only_mode else list(EXPEDITIONS),
+        "FM8": ["TUNAS MUDA", "RJTM"] if fm8_a_only_mode else (["TUNAS MUDA", "RJTM", "LBK", "WSS"] + (["PUNINAR"] if puninar_fm8_eligible else [])),
         "FM7": ["TUNAS MUDA", "RJTM"],
         "FM6": (
             ["LBK", "WSS", "PUNINAR"]
@@ -615,18 +654,17 @@ def _polish_trailer_modular_alloc(
     if not trailer_plants:
         return alloc
 
-    tot_do_all = max(1, sum(do_clean.get(p, 0) for p in PLANTS))
-    soft_tol_u = 3 if tot_do_all >= 4200 else 1
-
     def calc_cost(a):
         gt = {x: sum(a[x][p] for p in PLANTS) for x in EXPEDITIONS}
+        tot_do_all = sum(do_clean.values())
+        max_tol_u = max(1, int(tot_do_all * 0.001))  # 0.10% toleransi target
         gap_cost = 0.0
         for x in EXPEDITIONS:
             diff = abs(gt[x] - target_units[x])
-            if diff <= soft_tol_u:
+            if diff <= 1:
                 gap_cost += diff * 5.0
-            elif diff <= soft_tol_u + 1:
-                gap_cost += 10.0 + (diff - soft_tol_u) * 50.0
+            elif diff <= max_tol_u:
+                gap_cost += 5.0 + (diff - 1) * 10.0
             else:
                 gap_cost += 200.0 + (diff * diff) * 100.0
 
@@ -636,24 +674,29 @@ def _polish_trailer_modular_alloc(
                 if do_clean.get(p, 0) <= 0:
                     continue
                 u = a[x][p]
-                allow_eng = (p == "FM8" and x == "TUNAS MUDA" and not fm8_a_only_mode and u <= 88)
+                allow_eng = (p == "FM8" and x == "TUNAS MUDA" and not fm8_a_only_mode)
                 tr_cost += _trailer_deadzone_penalty(u, allow_engkel=allow_eng)
 
         high_fm8_mode = (do_clean.get("FM8", 0) >= 650 and not fm8_a_only_mode)
         if not fm8_a_only_mode and do_clean.get("FM8", 0) > 270:
-            for x in ["LBK", "WSS", "PUNINAR"]:
-                if a[x]["FM8"] == 0 and (do_clean.get("FM8", 0) - a["TUNAS MUDA"]["FM8"] - a["RJTM"]["FM8"]) >= 200:
+            for x in ["LBK", "WSS"] + (["PUNINAR"] if puninar_fm8_eligible else []):
+                u8 = a[x]["FM8"]
+                if u8 == 0 and sum(a[k]["FM8"] for k in ["LBK", "WSS", "PUNINAR"]) >= 162:
                     tr_cost += 120.0
+                elif (not high_fm8_mode) and u8 > 192 and do_clean.get("FM8", 0) < 550:
+                    tr_cost += 20.0
 
         style_cost = 0.0
         if high_fm8_mode:
             # Pertahankan rule % ekspedisi di masing-masing plant saat DO tinggi
             gb_all = ["LBK", "WSS", "PUNINAR"]
+            gb_tgt_tot = max(1, sum(target_units[x] for x in gb_all))
             for p_b in ["FM6", "FM6A", "FM8"]:
-                sub_tgt = max(1, sum(target_units[x] for x in gb_all))
-                sub_act = sum(a[x][p_b] for x in gb_all)
+                b_exps = gb_all if (p_b != "FM8" or puninar_fm8_eligible) else ["LBK", "WSS"]
+                sub_tgt = max(1, sum(target_units[x] for x in b_exps))
+                sub_act = sum(a[x][p_b] for x in b_exps)
                 if sub_act > 0:
-                    for x in gb_all:
+                    for x in b_exps:
                         exp_share = (target_units[x] / sub_tgt) * sub_act
                         style_cost += abs(a[x][p_b] - exp_share) * 0.10
             # Pertahankan rasio TM vs RJTM yang konsisten di FM7 & FM8
@@ -669,12 +712,8 @@ def _polish_trailer_modular_alloc(
             for x in ["TUNAS MUDA", "RJTM"]:
                 if a[x]["FM6"] > 64:
                     style_cost += 15.0 + (a[x]["FM6"] - 64) * 0.2
-            gb_all = ["LBK", "WSS", "PUNINAR"]
-            gb_sub = max(1, sum(target_units[x] for x in gb_all))
-            b8_act = sum(a[x]["FM8"] for x in gb_all)
-            if b8_act >= 200:
-                for x in gb_all:
-                    style_cost += abs(a[x]["FM8"] - (target_units[x] / gb_sub) * b8_act) * 0.10
+            if do_clean.get("FM8", 0) >= 480 and a["LBK"]["FM8"] > 0 and a["WSS"]["FM8"] > 0:
+                style_cost += abs(a["LBK"]["FM8"] - a["WSS"]["FM8"]) * 0.05
         else:
             # Saat DO FM8 & FM9 turun: maksimalkan TM & RJTM di FM6 dalam kapasitas min-max trailer
             # sambil menjaga FM7 tetap menjadi porsi utama (>= FM6) dan TM/RJTM di FM6 seimbang
@@ -717,7 +756,7 @@ def _polish_trailer_modular_alloc(
                     if u1 <= 0:
                         continue
                     cands = {1, 2, 3, 5, 10, 15, 20, 30}
-                    for lo, hi in ([(0, 0), (44, 44), (88, 88)] if p == "FM8" else [(0, 0)]) + [(54, 64), (108, 128), (162, 192), (216, 256), (270, 320), (324, 384)]:
+                    for lo, hi in [(0, 0), (54, 64), (108, 128), (162, 192), (216, 256), (270, 320), (324, 384)]:
                         if u1 > lo:
                             cands.add(u1 - lo)
                         if u1 > hi:
@@ -769,7 +808,7 @@ def _polish_trailer_modular_alloc(
                         continue
                     max_d = min(u1_p1, u2_p2)
                     cands = {1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60}
-                    for lo, hi in ([(0, 0), (44, 44), (88, 88)] if p == "FM8" else [(0, 0)]) + [(54, 64), (108, 128), (162, 192), (216, 256), (270, 320), (324, 384)]:
+                    for lo, hi in [(0, 0), (54, 64), (108, 128), (162, 192), (216, 256), (270, 320), (324, 384)]:
                         if u1_p1 > lo:
                             cands.add(u1_p1 - lo)
                         if u1_p1 > hi:
@@ -1142,7 +1181,7 @@ def calculate_and_balance_daily_quota(
     mode="operational_trailer",
     tolerance_pct=0.10,
     target_pct_override=None,
-    puninar_fm8_eligible=False,
+    puninar_fm8_eligible=True,
     prior_mtd_actual=None,
 ):
     """
