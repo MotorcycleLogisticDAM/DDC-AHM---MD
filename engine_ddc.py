@@ -381,6 +381,14 @@ def solve_perfect_target_daily_quota(
 
                 alloc_b_8 = d_8 - alloc_a_8
 
+                # Jika total Group B FM8 jatuh di celah antar kapasitas rit (257..259 u atau 321..323 u),
+                # geser <= 4 u ke Group A agar seluruh sel Group B pas ke rentang 54-64 u/rit tanpa menumpuk diff=2
+                if alloc_b_8 in (257, 258, 259, 321, 322, 323):
+                    shift_up = alloc_b_8 - (256 if alloc_b_8 < 270 else 320)
+                    if shift_up <= 4 and alloc_a_8 + shift_up <= d_8:
+                        alloc_a_8 += shift_up
+                        alloc_b_8 -= shift_up
+
                 if alloc_a_8 > 0:
                     w_tm = rem_tm_before_8
                     w_rj = rem_rj_before_8
